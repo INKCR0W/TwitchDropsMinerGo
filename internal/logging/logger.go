@@ -179,14 +179,24 @@ func rotateBackups(path string, maxBackups int) error {
 	for i := maxBackups - 1; i >= 1; i-- {
 		src := fmt.Sprintf("%s.%d", path, i)
 		dst := fmt.Sprintf("%s.%d", path, i+1)
-		if _, err := os.Stat(src); err == nil {
-			_ = os.Remove(dst)
-			_ = os.Rename(src, dst)
+		if _, err := os.Stat(src); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("检查日志备份 %q 失败: %w", src, err)
+		}
+		if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("删除日志备份 %q 失败: %w", dst, err)
+		}
+		if err := os.Rename(src, dst); err != nil {
+			return fmt.Errorf("轮转日志备份 %q 到 %q 失败: %w", src, dst, err)
 		}
 	}
 
 	backupPath := path + ".1"
-	_ = os.Remove(backupPath)
+	if err := os.Remove(backupPath); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("删除日志备份 %q 失败: %w", backupPath, err)
+	}
 	if err := os.Rename(path, backupPath); err != nil {
 		return fmt.Errorf("轮转日志文件失败: %w", err)
 	}
