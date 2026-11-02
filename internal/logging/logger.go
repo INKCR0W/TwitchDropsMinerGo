@@ -33,7 +33,7 @@ func New(settings config.LoggingSettings, logFile string) (*slog.Logger, func() 
 			return nil, nil, fmt.Errorf("打开日志文件失败: %w", err)
 		}
 
-		writer = io.MultiWriter(os.Stdout, file)
+		writer = &logOutput{stdout: os.Stdout, file: file, stderr: os.Stderr}
 		closeFn = file.Close
 	}
 
@@ -109,16 +109,12 @@ func (rf *rotatingFile) Write(p []byte) (int, error) {
 	var warningErr error
 	if rf.rotationEnabled() && rf.size > 0 && rf.size+int64(len(p)) > rf.maxSize {
 		if err := rf.rotateLocked(); err != nil {
-			status := "已重新打开，继续写入当前文件"
 			if rf.file == nil {
-				status = "重新打开失败，等待下次写入重试"
+				return 0, err
 			}
-			_, warningErr = fmt.Fprintf(os.Stderr, "警告: 轮转日志文件失败，%s: %v\n", status, err)
+			_, warningErr = fmt.Fprintf(os.Stderr, "警告: 轮转日志文件失败，已重新打开，继续写入当前文件: %v\n", err)
 			if warningErr != nil {
 				warningErr = errors.Join(err, fmt.Errorf("输出日志轮转警告失败: %w", warningErr))
-			}
-			if rf.file == nil {
-				return 0, errors.Join(err, warningErr)
 			}
 		}
 	}
