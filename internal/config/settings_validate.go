@@ -14,14 +14,8 @@ func (s *Settings) Validate() error {
 	defaults := DefaultSettings()
 
 	s.Proxy = strings.TrimSpace(s.Proxy)
-	if s.Proxy != "" {
-		parsedProxy, err := url.Parse(s.Proxy)
-		if err != nil {
-			return fmt.Errorf("代理地址无效: %w", err)
-		}
-		if parsedProxy.Scheme == "" || parsedProxy.Host == "" {
-			return fmt.Errorf("代理地址必须包含协议和主机")
-		}
+	if _, err := ParseProxyURL(s.Proxy); err != nil {
+		return err
 	}
 
 	s.Priority = normalizeStringList(s.Priority)

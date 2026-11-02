@@ -5,8 +5,10 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -299,5 +301,120 @@ func TestClientInvalidatesExpiredRequest(t *testing.T) {
 	})
 	if !errors.Is(err, ErrRequestInvalid) {
 		t.Fatalf("期望返回 ErrRequestInvalid，实际为 %v", err)
+	}
+}
+
+func TestNewRejectsUnsupportedProxy(t *testing.T) {
+	t.Parallel()
+	for _, proxy := range []string{"ftp://proxy.example:8080", "socks4://proxy.example:1080"} {
+		t.Run(proxy, func(t *testing.T) {
+			if _, err := New(Options{Settings: config.Settings{Proxy: proxy}}); err == nil {
+				t.Fatal("New accepted unsupported proxy")
+			}
+		})
+	}
+}
+
+func TestNewConfiguresSupportedProxySchemes(t *testing.T) {
+	t.Parallel()
+	for _, scheme := range []string{"http", "https", "socks5", "socks5h"} {
+		t.Run(scheme, func(t *testing.T) {
+			raw := "  " + strings.ToUpper(scheme) + "://proxy-user:proxy-secret@proxy.example:8080  "
+			client, err := New(Options{Settings: config.Settings{Proxy: raw}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			transport := client.httpClient.Transport.(*http.Transport)
+			request, err := http.NewRequest(http.MethodGet, "https://example.com", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			parsed, err := transport.Proxy(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			password, hasPassword := parsed.User.Password()
+			if parsed.Scheme != scheme || parsed.Host != "proxy.example:8080" || parsed.User.Username() != "proxy-user" || !hasPassword || password != "proxy-secret" {
+				t.Fatal("New did not preserve configured proxy")
+			}
+			if client.ConnectTimeout() != 5*time.Second {
+				t.Fatal("zero connection quality should remain supported")
+			}
+		})
+	}
+}
+
+func TestNewRejectsInvalidProxyBeforeCookieIO(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{
+		"ftp://proxy-user:proxy-secret@proxy.example",
+		"//proxy-user:proxy-secret@proxy.example",
+		"http://proxy-user:proxy-secret@",
+		"http://proxy-user:proxy-secret@[invalid",
+		"http://proxy-user:proxy-secret%zz@proxy.example",
+		"http://proxy-user:proxy-secret[broken@proxy.example",
+	} {
+		_, err := New(Options{Settings: config.Settings{Proxy: raw}, CookiesPath: t.TempDir()})
+		if err == nil {
+			t.Fatal("New accepted invalid proxy")
+		}
+		if !strings.Contains(err.Error(), "代理") {
+			t.Fatalf("cookie I/O preceded proxy validation: %v", err)
+		}
+		if strings.Contains(err.Error(), "proxy-user") || strings.Contains(err.Error(), "proxy-secret") || strings.Contains(err.Error(), raw) {
+			t.Fatal("New error leaked proxy credentials")
+		}
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) || errors.Unwrap(err) != nil {
+			t.Fatal("New retained unsafe parse cause")
+		}
+	}
+}
+
+func TestNewIgnoresInvalidProxyWithDialTLSContext(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{"socks4://proxy.example", "http://proxy-user:proxy-secret%zz@proxy.example"} {
+		client, err := New(Options{
+			Settings:       config.Settings{Proxy: raw},
+			DialTLSContext: func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("stub") },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		transport := client.httpClient.Transport.(*http.Transport)
+		if transport.Proxy != nil || transport.DialTLSContext == nil {
+			t.Fatal("custom TLS dialer must disable proxy")
+		}
+	}
+}
+
+func TestNewEmptyProxyInheritsDefaultProxy(t *testing.T) {
+	// 不并行运行，避免替换默认 Transport 影响其他测试
+	original := http.DefaultTransport
+	inherited := original.(*http.Transport).Clone()
+	sentinel, err := url.Parse("http://environment-proxy.example:8080")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inherited.Proxy = http.ProxyURL(sentinel)
+	http.DefaultTransport = inherited
+	t.Cleanup(func() { http.DefaultTransport = original })
+	for _, raw := range []string{"", " \t\n"} {
+		client, err := New(Options{Settings: config.Settings{Proxy: raw}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		transport := client.httpClient.Transport.(*http.Transport)
+		if transport.Proxy == nil {
+			t.Fatal("empty proxy cleared inherited proxy behavior")
+		}
+		request, err := http.NewRequest(http.MethodGet, "https://example.com", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := transport.Proxy(request)
+		if err != nil || got != sentinel {
+			t.Fatalf("inherited proxy was replaced: %v", err)
+		}
 	}
 }

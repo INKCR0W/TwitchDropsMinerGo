@@ -111,6 +111,15 @@ func New(options Options) (*Client, error) {
 	connectTimeout := time.Duration(5*quality) * time.Second
 	requestTimeout := time.Duration(10*quality) * time.Second
 
+	var proxyURL *url.URL
+	if options.DialTLSContext == nil {
+		var err error
+		proxyURL, err = config.ParseProxyURL(options.Settings.Proxy)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	jar, err := NewPersistentJar(options.CookiesPath, logger)
 	if err != nil {
 		return nil, err
@@ -128,14 +137,7 @@ func New(options Options) (*Client, error) {
 	if options.DialTLSContext != nil {
 		transport.DialTLSContext = options.DialTLSContext
 		transport.Proxy = nil // 显式清除 Clone 继承的 ProxyFromEnvironment, 否则系统代理会绕过 DialTLSContext
-	} else if proxy := strings.TrimSpace(options.Settings.Proxy); proxy != "" {
-		proxyURL, parseErr := url.Parse(proxy)
-		if parseErr != nil {
-			return nil, fmt.Errorf("解析代理地址失败: %w", parseErr)
-		}
-		if proxyURL.Scheme == "" || proxyURL.Host == "" {
-			return nil, fmt.Errorf("代理地址必须包含协议和主机: %q", proxy)
-		}
+	} else if proxyURL != nil {
 		transport.Proxy = http.ProxyURL(proxyURL)
 	}
 
