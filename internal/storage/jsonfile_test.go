@@ -6,12 +6,103 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
 type sampleState struct {
 	Name  string `json:"name"`
 	Count int    `json:"count"`
+}
+
+func TestReplaceFromTempRestoresBackupAfterReplacementFailure(t *testing.T) {
+	t.Parallel()
+	directory := t.TempDir()
+	path := filepath.Join(directory, "state.json")
+	backupPath := backupPathFor(path)
+	backup := []byte(`{"name":"previous"}`)
+	if err := os.WriteFile(backupPath, backup, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tempPath := filepath.Join(directory, "missing.tmp")
+	err := replaceFromTemp(tempPath, path, backupPath)
+	var renameErr *os.LinkError
+	if !errors.Is(err, os.ErrNotExist) || !errors.As(err, &renameErr) || renameErr.Old != tempPath || renameErr.New != path {
+		t.Fatalf("恢复成功仍应返回原始替换错误, got=%v", err)
+	}
+	actual, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(actual, backup) {
+		t.Errorf("应恢复原始备份内容, got=%q", actual)
+	}
+	if _, err := os.Stat(backupPath); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("恢复成功应将备份移回主文件, got=%v", err)
+	}
+}
+
+func TestReplaceFromTempReportsReplacementAndRestoreFailures(t *testing.T) {
+	t.Parallel()
+	directory := t.TempDir()
+	path := filepath.Join(directory, "state.json")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "blocker"), []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	backupPath := backupPathFor(path)
+	backup := []byte(`{"name":"previous"}`)
+	if err := os.WriteFile(backupPath, backup, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	removeErr := os.Remove(path)
+	var expectedRemoveErr *os.PathError
+	if !errors.As(removeErr, &expectedRemoveErr) {
+		t.Fatalf("非空目录应阻止恢复前删除, got=%v", removeErr)
+	}
+	tempPath := filepath.Join(directory, "missing.tmp")
+	err := replaceFromTemp(tempPath, path, backupPath)
+	var renameErr *os.LinkError
+	if !errors.Is(err, os.ErrNotExist) || !errors.As(err, &renameErr) || renameErr.Old != tempPath || renameErr.New != path {
+		t.Errorf("应保留原始替换错误链, got=%v", err)
+	}
+	var restoreErr *os.PathError
+	if !errors.Is(err, expectedRemoveErr.Err) || !errors.As(err, &restoreErr) || restoreErr.Op != "remove" || restoreErr.Path != path {
+		t.Errorf("应保留恢复时的删除错误链, got=%v", err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "恢复 JSON 备份失败") {
+		t.Errorf("应说明备份恢复失败, got=%v", err)
+	}
+	actual, readErr := os.ReadFile(backupPath)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if !bytes.Equal(actual, backup) {
+		t.Errorf("恢复失败应保留备份内容, got=%q", actual)
+	}
+}
+
+func TestRestoreFromBackupReportsRemoveFailure(t *testing.T) {
+	t.Parallel()
+	directory := t.TempDir()
+	path := filepath.Join(directory, "state.json")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "blocker"), []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	backupPath := backupPathFor(path)
+	if err := os.WriteFile(backupPath, []byte("backup"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := restoreFromBackup(path, backupPath)
+	var removeErr *os.PathError
+	if !errors.As(err, &removeErr) || removeErr.Op != "remove" || removeErr.Path != path {
+		t.Fatalf("应返回阻止恢复的删除错误, got=%v", err)
+	}
 }
 
 type nestedDefaultsState struct {

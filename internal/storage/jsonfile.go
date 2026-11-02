@@ -132,9 +132,8 @@ func SaveJSONFile(path string, value any) error {
 		return err
 	}
 
-	if err := os.Rename(tempPath, path); err != nil {
-		_ = restoreFromBackup(path, backupPath)
-		return fmt.Errorf("替换 JSON 文件失败: %w", err)
+	if err := replaceFromTemp(tempPath, path, backupPath); err != nil {
+		return err
 	}
 
 	if err := os.Remove(backupPath); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -143,6 +142,17 @@ func SaveJSONFile(path string, value any) error {
 
 	syncDir(directory)
 
+	return nil
+}
+
+func replaceFromTemp(tempPath, path, backupPath string) error {
+	if err := os.Rename(tempPath, path); err != nil {
+		replaceErr := fmt.Errorf("替换 JSON 文件失败: %w", err)
+		if restoreErr := restoreFromBackup(path, backupPath); restoreErr != nil {
+			return errors.Join(replaceErr, fmt.Errorf("恢复 JSON 备份失败: %w", restoreErr))
+		}
+		return replaceErr
+	}
 	return nil
 }
 
@@ -203,7 +213,9 @@ func restoreFromBackup(path string, backupPath string) error {
 		return err
 	}
 
-	_ = os.Remove(path)
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("删除恢复目标失败: %w", err)
+	}
 	return os.Rename(backupPath, path)
 }
 
