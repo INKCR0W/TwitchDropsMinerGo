@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -434,6 +435,64 @@ func TestLoadJSONFileFallsBackToBackup(t *testing.T) {
 
 	if state.Name != "backup" || state.Count != 9 {
 		t.Fatalf("未按预期回退到备份文件: %#v", state)
+	}
+}
+
+func TestLoadJSONFilePreservesBackupReadError(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	backupPath := backupPathFor(path)
+	if err := os.Mkdir(backupPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backupPath, "sentinel"), []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	actual, err := LoadJSONFile(path, sampleState{Name: "default"})
+	if actual != (sampleState{}) || err == nil || errors.Is(err, ErrCorrupt) {
+		t.Errorf("备份读取失败应返回非损坏错误和零值, got=%#v err=%v", actual, err)
+	}
+	var readErr *os.PathError
+	if !errors.As(err, &readErr) || readErr.Path != backupPath {
+		t.Errorf("应保留备份的路径读取错误, got=%v", err)
+	}
+	var parseErr *json.SyntaxError
+	if !errors.As(err, &parseErr) || !strings.Contains(err.Error(), strconv.Quote(path)) {
+		t.Errorf("应保留主文件解析错误与路径, got=%v", err)
+	}
+}
+
+func TestLoadJSONFilePreservesCorruptParseErrors(t *testing.T) {
+	t.Parallel()
+	for _, backup := range []string{"", `{"count":"invalid"}`} {
+		t.Run(backup, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "state.json")
+			if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if backup != "" {
+				if err := os.WriteFile(backupPathFor(path), []byte(backup), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			actual, err := LoadJSONFile(path, sampleState{Name: "default"})
+			if actual != (sampleState{}) || !errors.Is(err, ErrCorrupt) {
+				t.Errorf("无有效备份应返回损坏错误和零值, got=%#v err=%v", actual, err)
+			}
+			var primaryErr *json.SyntaxError
+			if !errors.As(err, &primaryErr) || !strings.Contains(err.Error(), strconv.Quote(path)) {
+				t.Errorf("应保留主文件解析错误与路径, got=%v", err)
+			}
+			if backup != "" {
+				var backupErr *json.UnmarshalTypeError
+				if !errors.As(err, &backupErr) || !strings.Contains(err.Error(), strconv.Quote(backupPathFor(path))) {
+					t.Errorf("应保留备份解析错误与路径, got=%v", err)
+				}
+			}
+		})
 	}
 }
 

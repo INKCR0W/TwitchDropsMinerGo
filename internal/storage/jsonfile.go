@@ -55,22 +55,28 @@ func LoadJSONFile[T any](path string, defaults T) (T, error) {
 	}
 
 	if err := json.Unmarshal(data, &value); err != nil {
+		parseErr := fmt.Errorf("解析 JSON 文件 %q 失败: %w", sourcePath, err)
+		var zero T
 		backupPath := backupPathFor(path)
-		if sourcePath != backupPath {
-			backupData, backupErr := os.ReadFile(backupPath)
-			if backupErr == nil {
-				value, backupErr = decodeJSONDefaults[T](defaultData)
-				if backupErr != nil {
-					return value, backupErr
-				}
-				if restoreErr := json.Unmarshal(backupData, &value); restoreErr == nil {
-					return value, nil
-				}
-			}
+		if sourcePath == backupPath {
+			return zero, errors.Join(ErrCorrupt, parseErr)
 		}
 
-		var zero T
-		return zero, fmt.Errorf("%w: 解析 JSON 文件 %q 失败: %v", ErrCorrupt, sourcePath, err)
+		backupData, backupErr := os.ReadFile(backupPath)
+		if errors.Is(backupErr, os.ErrNotExist) {
+			return zero, errors.Join(ErrCorrupt, parseErr)
+		}
+		if backupErr != nil {
+			return zero, errors.Join(parseErr, fmt.Errorf("读取 JSON 备份失败: %w", backupErr))
+		}
+		value, backupErr = decodeJSONDefaults[T](defaultData)
+		if backupErr != nil {
+			return value, backupErr
+		}
+		if backupErr := json.Unmarshal(backupData, &value); backupErr != nil {
+			return zero, errors.Join(ErrCorrupt, parseErr, fmt.Errorf("解析 JSON 文件 %q 失败: %w", backupPath, backupErr))
+		}
+		return value, nil
 	}
 
 	return value, nil

@@ -40,6 +40,42 @@ func TestNewFileStorePreservesDirectoryOnReadError(t *testing.T) {
 	}
 }
 
+func TestNewFileStorePreservesFilesOnBackupReadError(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "progress.json")
+	primary := []byte("{broken")
+	if err := os.WriteFile(path, primary, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	backupPath := path + ".bak"
+	if err := os.Mkdir(backupPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sentinelPath := filepath.Join(backupPath, "sentinel")
+	if err := os.WriteFile(sentinelPath, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewFileStore(path)
+	if store != nil || err == nil {
+		t.Errorf("备份读取失败应阻止启动, store=%v err=%v", store, err)
+	}
+	var readErr *os.PathError
+	if !errors.As(err, &readErr) || readErr.Path != backupPath {
+		t.Errorf("应保留备份的路径读取错误, got=%v", err)
+	}
+	for candidate, expected := range map[string]string{path: string(primary), sentinelPath: "keep"} {
+		data, readErr := os.ReadFile(candidate)
+		if readErr != nil || string(data) != expected {
+			t.Errorf("读取失败应保留原文件与备份目录内容, path=%q data=%q err=%v", candidate, data, readErr)
+		}
+	}
+	for _, candidate := range []string{path + ".corrupt", backupPath + ".corrupt"} {
+		if _, statErr := os.Stat(candidate); !errors.Is(statErr, os.ErrNotExist) {
+			t.Errorf("备份读取失败不应隔离文件, path=%q err=%v", candidate, statErr)
+		}
+	}
+}
+
 func testStore(t *testing.T) (*FileStore, string) {
 	t.Helper()
 
