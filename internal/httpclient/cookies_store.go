@@ -39,8 +39,6 @@ func (j *PersistentJar) Load() error {
 				"error", err,
 			)
 		}
-		// LoadJSONFile 会把 defaults 的 map 直接喂给 json.Unmarshal,类型不匹配时
-		// 它已被部分填充,不能复用
 		fileData = newEmptyPersistedJar()
 	case err != nil:
 		return fmt.Errorf("读取 Cookie Jar 失败: %w", err)

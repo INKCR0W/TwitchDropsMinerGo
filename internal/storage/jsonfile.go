@@ -30,14 +30,23 @@ func (f *JSONFile[T]) Save(value T) error {
 	return SaveJSONFile(f.path, value)
 }
 
-// LoadJSONFile 在解码失败时可能已写入 defaults 中的 map,调用方不得复用该值
+// LoadJSONFile 把文件内容叠加到默认值的独立 JSON 快照,失败时用新快照尝试备份
+// defaults 必须支持 JSON 往返,快照遵循其 JSON 编解码语义
 func LoadJSONFile[T any](path string, defaults T) (T, error) {
-	value := defaults
+	defaultData, err := json.Marshal(defaults)
+	if err != nil {
+		var zero T
+		return zero, fmt.Errorf("序列化 JSON 默认值失败: %w", err)
+	}
+	value, err := decodeJSONDefaults[T](defaultData)
+	if err != nil {
+		return value, err
+	}
 
 	data, sourcePath, err := readPrimaryOrBackup(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return defaults, nil
+			return value, nil
 		}
 
 		var zero T
@@ -49,7 +58,10 @@ func LoadJSONFile[T any](path string, defaults T) (T, error) {
 		if sourcePath != backupPath {
 			backupData, backupErr := os.ReadFile(backupPath)
 			if backupErr == nil {
-				value = defaults
+				value, backupErr = decodeJSONDefaults[T](defaultData)
+				if backupErr != nil {
+					return value, backupErr
+				}
 				if restoreErr := json.Unmarshal(backupData, &value); restoreErr == nil {
 					return value, nil
 				}
@@ -60,6 +72,15 @@ func LoadJSONFile[T any](path string, defaults T) (T, error) {
 		return zero, fmt.Errorf("%w: 解析 JSON 文件 %q 失败: %v", ErrCorrupt, sourcePath, err)
 	}
 
+	return value, nil
+}
+
+func decodeJSONDefaults[T any](data []byte) (T, error) {
+	var value T
+	if err := json.Unmarshal(data, &value); err != nil {
+		var zero T
+		return zero, fmt.Errorf("解析 JSON 默认值失败: %w", err)
+	}
 	return value, nil
 }
 
