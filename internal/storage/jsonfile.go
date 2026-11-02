@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 )
@@ -92,7 +93,12 @@ func MarshalJSONFile(value any) ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
+// SaveJSONFile 成功表示新 JSON 已替换主文件；目录同步失败会记录警告，断电持久性仍未确认
 func SaveJSONFile(path string, value any) error {
+	return saveJSONFile(path, value, syncDir)
+}
+
+func saveJSONFile(path string, value any, syncDirectory func(string) error) error {
 	directory := filepath.Dir(path)
 	if err := os.MkdirAll(directory, 0o755); err != nil {
 		return fmt.Errorf("创建目录失败: %w", err)
@@ -140,7 +146,10 @@ func SaveJSONFile(path string, value any) error {
 		return fmt.Errorf("清理备份文件失败: %w", err)
 	}
 
-	syncDir(directory)
+	// 文件已发布，返回保存失败会使调用方回滚内存并与磁盘内容不一致
+	if err := syncDirectory(directory); err != nil {
+		slog.Warn("JSON 文件已替换，目录同步失败，断电持久性未确认", "path", path, "directory", directory, "error", err)
+	}
 
 	return nil
 }
@@ -154,15 +163,6 @@ func replaceFromTemp(tempPath, path, backupPath string) error {
 		return replaceErr
 	}
 	return nil
-}
-
-func syncDir(directory string) {
-	dir, err := os.Open(directory)
-	if err != nil {
-		return
-	}
-	_ = dir.Sync()
-	_ = dir.Close()
 }
 
 func readPrimaryOrBackup(path string) ([]byte, string, error) {
