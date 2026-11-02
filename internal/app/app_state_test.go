@@ -201,6 +201,91 @@ func TestStateSavesAreSerialized(t *testing.T) {
 	}
 }
 
+func TestDelayedStateSavePersistsCurrentState(t *testing.T) {
+	t.Parallel()
+
+	store := &memoryStateStore{}
+	application, err := New(Options{StateStore: store})
+	if err != nil {
+		t.Fatalf("New 返回错误: %v", err)
+	}
+
+	// 模拟旧 mutation 解锁后暂停，直到较新的失败状态保存完成才请求落盘
+	resume := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		<-resume
+		done <- application.saveState("保存延迟状态失败")
+	}()
+	if err := application.RecordFailure(errors.New("latest failure")); err != nil {
+		close(resume)
+		<-done
+		t.Fatalf("RecordFailure 返回错误: %v", err)
+	}
+	close(resume)
+	if err := <-done; err != nil {
+		t.Fatalf("延迟保存返回错误: %v", err)
+	}
+
+	if !runtimeStateEqual(store.state, application.RuntimeState()) {
+		t.Fatalf("延迟保存覆盖了当前状态: persisted error=%q, current error=%q", store.state.LastError, application.RuntimeState().LastError)
+	}
+}
+
+func TestRuntimeStateReadableWhileSaveBlocked(t *testing.T) {
+	t.Parallel()
+
+	store := &blockingStateStore{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	application, err := New(Options{StateStore: store})
+	if err != nil {
+		t.Fatalf("New 返回错误: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- application.RecordFailure(errors.New("latest failure"))
+	}()
+	defer func() {
+		close(store.release)
+		if err := <-done; err != nil {
+			t.Errorf("RecordFailure 返回错误: %v", err)
+		}
+	}()
+
+	select {
+	case <-store.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("保存未开始")
+	}
+	read := make(chan RuntimeState, 1)
+	go func() { read <- application.RuntimeState() }()
+	select {
+	case state := <-read:
+		if state.LastError != "latest failure" {
+			t.Fatalf("RuntimeState 未返回当前状态: %#v", state)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Save 阻塞时 RuntimeState 也被阻塞")
+	}
+}
+
+type blockingStateStore struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (s *blockingStateStore) Load() (RuntimeState, error) {
+	return DefaultRuntimeState(), nil
+}
+
+func (s *blockingStateStore) Save(RuntimeState) error {
+	close(s.entered)
+	<-s.release
+	return nil
+}
+
 func TestUpdateObservationHeartbeatTriggersPeriodicSave(t *testing.T) {
 	t.Parallel()
 

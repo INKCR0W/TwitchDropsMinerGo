@@ -146,10 +146,9 @@ func (a *App) markStarted() error {
 	a.state.LastStartedAt = stamp
 	a.state.UpdatedAt = stamp
 	a.state.Settings = a.current.Sanitized()
-	state := a.state.clone()
 	a.mu.Unlock()
 
-	return a.saveState(state, "保存启动状态失败")
+	return a.saveState("保存启动状态失败")
 }
 
 func (a *App) markStopped() error {
@@ -161,10 +160,9 @@ func (a *App) markStopped() error {
 	}
 	a.state.LastStoppedAt = stamp
 	a.state.UpdatedAt = stamp
-	state := a.state.clone()
 	a.mu.Unlock()
 
-	return a.saveState(state, "保存停止状态失败")
+	return a.saveState("保存停止状态失败")
 }
 
 func (a *App) RuntimeState() RuntimeState {
@@ -202,10 +200,7 @@ func (a *App) UpdateSettings(settings config.Settings) error {
 		}
 	}
 
-	var (
-		stateToSave RuntimeState
-		shouldSave  bool
-	)
+	var shouldSave bool
 	a.mu.Lock()
 	a.current = cloned
 	next := a.state.clone()
@@ -216,13 +211,12 @@ func (a *App) UpdateSettings(settings config.Settings) error {
 		shouldSave = true
 	}
 	a.state = next
-	stateToSave = next.clone()
 	a.mu.Unlock()
 
 	if !shouldSave {
 		return nil
 	}
-	return a.saveState(stateToSave, "保存运行时配置快照失败")
+	return a.saveState("保存运行时配置快照失败")
 }
 
 func (a *App) UpdateObservation(observation Observation) error {
@@ -231,10 +225,7 @@ func (a *App) UpdateObservation(observation Observation) error {
 	}
 
 	normalized := observation.normalized(a.Settings())
-	var (
-		stateToSave RuntimeState
-		shouldSave  bool
-	)
+	var shouldSave bool
 
 	a.mu.Lock()
 	next := a.state.clone()
@@ -250,13 +241,12 @@ func (a *App) UpdateObservation(observation Observation) error {
 		shouldSave = true
 	}
 	a.state = next
-	stateToSave = next.clone()
 	a.mu.Unlock()
 
 	if !shouldSave {
 		return nil
 	}
-	return a.saveState(stateToSave, "保存运行时观察快照失败")
+	return a.saveState("保存运行时观察快照失败")
 }
 
 func (a *App) RecordFailure(err error) error {
@@ -274,18 +264,19 @@ func (a *App) RecordFailure(err error) error {
 	a.state.LastError = strings.TrimSpace(err.Error())
 	a.state.UpdatedAt = a.now().UTC()
 	a.state.Settings = a.current.Sanitized()
-	state := a.state.clone()
 	a.mu.Unlock()
 
-	return a.saveState(state, "保存失败状态失败")
+	return a.saveState("保存失败状态失败")
 }
 
-func (a *App) saveState(state RuntimeState, action string) error {
+func (a *App) saveState(action string) error {
 	if a.stateStore == nil {
 		return nil
 	}
 	a.saveMu.Lock()
 	defer a.saveMu.Unlock()
+	// 在取得保存顺序后读取当前状态，避免较早的请求晚到而写回旧快照
+	state := a.RuntimeState()
 	if err := a.stateStore.Save(state); err != nil {
 		return fmt.Errorf("%s: %w", action, err)
 	}
