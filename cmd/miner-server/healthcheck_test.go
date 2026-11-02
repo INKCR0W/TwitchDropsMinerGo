@@ -9,7 +9,50 @@ import (
 
 	"twitchdropsminergo/internal/app"
 	"twitchdropsminergo/internal/runtime"
+	"twitchdropsminergo/internal/storage"
 )
+
+func TestRunHealthcheckLoadsPrimaryOrBackup(t *testing.T) {
+	t.Parallel()
+	healthy, err := storage.MarshalJSONFile(app.RuntimeState{Healthy: true, UpdatedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		primary  []byte
+		backup   []byte
+		wantCode int
+	}{
+		{name: "健康主文件", primary: healthy},
+		{name: "仅有健康备份", backup: healthy},
+		{name: "损坏主文件回退健康备份", primary: []byte("{broken"), backup: healthy},
+		{name: "缺失主备", wantCode: 1},
+		{name: "损坏主备", primary: []byte("{broken"), backup: []byte("{broken"), wantCode: 1},
+		{name: "缺少心跳", primary: []byte(`{"healthy":true}`), wantCode: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtimeDir := filepath.Join(t.TempDir(), "runtime")
+			layout, err := runtime.ResolveLayout(runtimeDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(layout.StateDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for path, data := range map[string][]byte{layout.StateFile: tc.primary, layout.StateFile + ".bak": tc.backup} {
+				if data != nil {
+					if err := os.WriteFile(path, data, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if code := runHealthcheck(runtimeDir); code != tc.wantCode {
+				t.Errorf("健康检查退出码不匹配, got=%d want=%d", code, tc.wantCode)
+			}
+		})
+	}
+}
 
 func TestHealthcheckState(t *testing.T) {
 	t.Parallel()

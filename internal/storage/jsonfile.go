@@ -44,7 +44,7 @@ func LoadJSONFile[T any](path string, defaults T) (T, error) {
 		return value, err
 	}
 
-	data, sourcePath, err := readPrimaryOrBackup(path)
+	data, sourcePath, err := readPrimaryOrBackup(path, os.ReadFile)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return value, nil
@@ -165,8 +165,8 @@ func replaceFromTemp(tempPath, path, backupPath string) error {
 	return nil
 }
 
-func readPrimaryOrBackup(path string) ([]byte, string, error) {
-	data, err := os.ReadFile(path)
+func readPrimaryOrBackup(path string, readFile func(string) ([]byte, error)) ([]byte, string, error) {
+	data, err := readFile(path)
 	if err == nil {
 		return data, path, nil
 	}
@@ -175,15 +175,20 @@ func readPrimaryOrBackup(path string) ([]byte, string, error) {
 	}
 
 	backupPath := backupPathFor(path)
-	backupData, backupErr := os.ReadFile(backupPath)
+	backupData, backupErr := readFile(backupPath)
 	if backupErr == nil {
 		return backupData, backupPath, nil
 	}
-	if errors.Is(backupErr, os.ErrNotExist) {
-		return nil, "", os.ErrNotExist
+	if !errors.Is(backupErr, os.ErrNotExist) {
+		return nil, "", backupErr
 	}
 
-	return nil, "", backupErr
+	// 保存可能已发布新主文件并清理备份，再读一次以跨过这次轮转窗口
+	data, err = readFile(path)
+	if err != nil {
+		return nil, "", err
+	}
+	return data, path, nil
 }
 
 func rotateToBackup(path string, backupPath string) error {

@@ -17,6 +17,82 @@ type sampleState struct {
 	Count int    `json:"count"`
 }
 
+func TestReadPrimaryOrBackupDuringPublication(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := SaveJSONFile(path, sampleState{Name: "previous"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, backupPathFor(path)); err != nil {
+		t.Fatal(err)
+	}
+	expected := sampleState{Name: "published", Count: 2}
+	var reads []string
+	data, source, err := readPrimaryOrBackup(path, func(name string) ([]byte, error) {
+		reads = append(reads, name)
+		data, err := os.ReadFile(name)
+		if len(reads) == 1 {
+			if name != path || !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("首次读取应命中主文件轮转窗口, path=%q err=%v", name, err)
+			}
+			if saveErr := SaveJSONFile(path, expected); saveErr != nil {
+				t.Fatal(saveErr)
+			}
+		}
+		return data, err
+	})
+	if err != nil {
+		t.Fatalf("发布完成后应重读主文件: %v", err)
+	}
+	var actual sampleState
+	if err := json.Unmarshal(data, &actual); err != nil {
+		t.Fatal(err)
+	}
+	if actual != expected || source != path {
+		t.Errorf("应返回新主文件内容, got=%#v source=%q", actual, source)
+	}
+	if !reflect.DeepEqual(reads, []string{path, backupPathFor(path), path}) {
+		t.Errorf("应在主备都缺失后重读主文件一次, got=%q", reads)
+	}
+}
+
+func TestReadPrimaryOrBackupPreservesReadErrors(t *testing.T) {
+	t.Parallel()
+	readErr := errors.New("read failed")
+	for _, tc := range []struct {
+		name   string
+		errors []error
+	}{
+		{name: "主文件读取失败", errors: []error{readErr}},
+		{name: "备份读取失败", errors: []error{os.ErrNotExist, readErr}},
+		{name: "三次缺失", errors: []error{os.ErrNotExist, os.ErrNotExist, os.ErrNotExist}},
+		{name: "重读主文件失败", errors: []error{os.ErrNotExist, os.ErrNotExist, readErr}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "state.json")
+			expectedPaths := []string{path, backupPathFor(path), path}
+			calls := 0
+			data, source, err := readPrimaryOrBackup(path, func(name string) ([]byte, error) {
+				if calls >= len(tc.errors) {
+					t.Fatalf("错误后不应继续重试, path=%q", name)
+				}
+				if name != expectedPaths[calls] {
+					t.Errorf("读取路径不匹配, got=%q want=%q", name, expectedPaths[calls])
+				}
+				err := tc.errors[calls]
+				calls++
+				return nil, err
+			})
+			if err != tc.errors[len(tc.errors)-1] || data != nil || source != "" {
+				t.Errorf("应原样返回最后一次读取错误, data=%q source=%q err=%v", data, source, err)
+			}
+			if calls != len(tc.errors) {
+				t.Errorf("读取次数不匹配, got=%d want=%d", calls, len(tc.errors))
+			}
+		})
+	}
+}
+
 func TestSaveJSONFileWarnsAfterDirectorySyncFailure(t *testing.T) {
 	var output bytes.Buffer
 	previousLogger := slog.Default()

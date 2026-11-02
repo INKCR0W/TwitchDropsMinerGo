@@ -1,8 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -10,6 +8,7 @@ import (
 
 	"twitchdropsminergo/internal/app"
 	"twitchdropsminergo/internal/runtime"
+	"twitchdropsminergo/internal/storage"
 )
 
 const healthcheckStaleAfter = 5 * time.Minute
@@ -21,18 +20,9 @@ func runHealthcheck(runtimeDir string) int {
 		return 1
 	}
 
-	raw, err := os.ReadFile(layout.StateFile)
-	if err != nil && errors.Is(err, os.ErrNotExist) {
-		raw, err = os.ReadFile(layout.StateFile + ".bak")
-	}
+	state, err := storage.LoadJSONFile(layout.StateFile, app.RuntimeState{})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "读取状态文件失败: %v\n", err)
-		return 1
-	}
-
-	var state app.RuntimeState
-	if err := json.Unmarshal(raw, &state); err != nil {
-		fmt.Fprintf(os.Stderr, "解析状态文件失败: %v\n", err)
 		return 1
 	}
 
