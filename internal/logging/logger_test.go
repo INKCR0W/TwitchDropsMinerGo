@@ -267,8 +267,8 @@ func TestRotatingFileRetriesAfterReopenFailure(t *testing.T) {
 			if n != 0 || err == nil {
 				t.Fatalf("双失败应返回零写入和错误: n=%d err=%v", n, err)
 			}
-			if (!hasFileErrorOperation(err, "rename") && !hasFileErrorOperation(err, "remove")) ||
-				!hasFileErrorOperation(err, "open") {
+			if !hasFilePathError(err, "", blocker) ||
+				!hasFilePathError(err, "open", rf.path) {
 				t.Fatalf("应保留轮转和重开两个错误: %v", err)
 			}
 			if rf.file != nil {
@@ -301,20 +301,18 @@ func TestRotatingFileRetriesAfterReopenFailure(t *testing.T) {
 	}
 }
 
-func hasFileErrorOperation(err error, operation string) bool {
+func hasFilePathError(err error, operation, path string) bool {
 	switch fileErr := err.(type) {
 	case *os.PathError:
-		return fileErr.Op == operation
-	case *os.LinkError:
-		return fileErr.Op == operation
+		return (operation == "" || fileErr.Op == operation) && fileErr.Path == path
 	case interface{ Unwrap() []error }:
 		for _, child := range fileErr.Unwrap() {
-			if hasFileErrorOperation(child, operation) {
+			if hasFilePathError(child, operation, path) {
 				return true
 			}
 		}
 	case interface{ Unwrap() error }:
-		return hasFileErrorOperation(fileErr.Unwrap(), operation)
+		return hasFilePathError(fileErr.Unwrap(), operation, path)
 	}
 	return false
 }

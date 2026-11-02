@@ -7,6 +7,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
 	"sync"
 
 	"twitchdropsminergo/internal/config"
@@ -23,10 +26,6 @@ func New(settings config.LoggingSettings, logFile string) (*slog.Logger, func() 
 	if settings.FileEnabled {
 		if err := os.MkdirAll(filepath.Dir(logFile), 0o755); err != nil {
 			return nil, nil, fmt.Errorf("创建日志目录失败: %w", err)
-		}
-
-		if err := rotateIfNeeded(logFile, settings.MaxSizeBytes, settings.MaxBackups); err != nil {
-			return nil, nil, err
 		}
 
 		file, err := newRotatingFile(logFile, settings.MaxSizeBytes, settings.MaxBackups)
@@ -65,6 +64,9 @@ type rotatingFile struct {
 }
 
 func newRotatingFile(path string, maxSize int64, maxBackups int) (*rotatingFile, error) {
+	if err := rotateIfNeeded(path, maxSize, maxBackups); err != nil {
+		return nil, err
+	}
 	rf := &rotatingFile{path: path, maxSize: maxSize, maxBackups: maxBackups}
 	if err := rf.open(); err != nil {
 		return nil, err
@@ -157,6 +159,14 @@ func rotateIfNeeded(path string, maxSize int64, maxBackups int) error {
 		return nil
 	}
 
+	backups, err := listBackups(path)
+	if err != nil {
+		return err
+	}
+	if err := pruneBackups(path, backups, maxBackups); err != nil {
+		return err
+	}
+
 	info, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -168,7 +178,7 @@ func rotateIfNeeded(path string, maxSize int64, maxBackups int) error {
 		return nil
 	}
 
-	return rotateBackups(path, maxBackups)
+	return rotateExistingBackups(path, backups, maxBackups)
 }
 
 func rotateBackups(path string, maxBackups int) error {
@@ -176,17 +186,93 @@ func rotateBackups(path string, maxBackups int) error {
 		return nil
 	}
 
-	for i := maxBackups - 1; i >= 1; i-- {
-		src := fmt.Sprintf("%s.%d", path, i)
-		dst := fmt.Sprintf("%s.%d", path, i+1)
-		if _, err := os.Stat(src); err != nil {
-			if os.IsNotExist(err) {
-				continue
+	backups, err := listBackups(path)
+	if err != nil {
+		return err
+	}
+	if err := pruneBackups(path, backups, maxBackups); err != nil {
+		return err
+	}
+	return rotateExistingBackups(path, backups, maxBackups)
+}
+
+type logBackup struct {
+	index     int
+	isRegular bool
+}
+
+func listBackups(path string) ([]logBackup, error) {
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		return nil, fmt.Errorf("枚举日志备份失败: %w", err)
+	}
+	prefix := filepath.Base(path) + "."
+	var backups []logBackup
+	for _, entry := range entries {
+		suffix, ok := strings.CutPrefix(entry.Name(), prefix)
+		if !ok {
+			continue
+		}
+		index, err := strconv.Atoi(suffix)
+		if err != nil || index <= 0 || strconv.Itoa(index) != suffix {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return nil, fmt.Errorf("检查日志备份 %q 失败: %w", entry.Name(), err)
+		}
+		backups = append(backups, logBackup{index: index, isRegular: info.Mode().IsRegular()})
+	}
+	sort.Slice(backups, func(i, j int) bool { return backups[i].index > backups[j].index })
+	return backups, nil
+}
+
+func pruneBackups(path string, backups []logBackup, maxBackups int) error {
+	for _, backup := range backups {
+		if backup.index > maxBackups && backup.isRegular {
+			if err := removeBackup(fmt.Sprintf("%s.%d", path, backup.index)); err != nil {
+				return err
 			}
+		}
+	}
+	return nil
+}
+
+func removeBackup(path string) error {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("检查日志备份 %q 失败: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("删除日志备份 %q 失败: %w", path,
+			&os.PathError{Op: "remove", Path: path, Err: errors.New("日志备份不是普通文件")})
+	}
+	if err := os.Remove(path); err != nil {
+		return fmt.Errorf("删除日志备份 %q 失败: %w", path, err)
+	}
+	return nil
+}
+
+func rotateExistingBackups(path string, backups []logBackup, maxBackups int) error {
+	for _, backup := range backups {
+		if backup.index >= maxBackups {
+			continue
+		}
+		src := fmt.Sprintf("%s.%d", path, backup.index)
+		info, err := os.Lstat(src)
+		if err != nil {
 			return fmt.Errorf("检查日志备份 %q 失败: %w", src, err)
 		}
-		if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("删除日志备份 %q 失败: %w", dst, err)
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("轮转日志备份 %q 失败: %w", src,
+				&os.PathError{Op: "rename", Path: src, Err: errors.New("日志备份不是普通文件")})
+		}
+		dst := fmt.Sprintf("%s.%d", path, backup.index+1)
+		if err := removeBackup(dst); err != nil {
+			return err
 		}
 		if err := os.Rename(src, dst); err != nil {
 			return fmt.Errorf("轮转日志备份 %q 到 %q 失败: %w", src, dst, err)
@@ -194,13 +280,12 @@ func rotateBackups(path string, maxBackups int) error {
 	}
 
 	backupPath := path + ".1"
-	if err := os.Remove(backupPath); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("删除日志备份 %q 失败: %w", backupPath, err)
+	if err := removeBackup(backupPath); err != nil {
+		return err
 	}
 	if err := os.Rename(path, backupPath); err != nil {
 		return fmt.Errorf("轮转日志文件失败: %w", err)
 	}
-
 	return nil
 }
 
