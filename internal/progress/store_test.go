@@ -1,11 +1,44 @@
 package progress
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestNewFileStorePreservesDirectoryOnReadError(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "progress.json")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sentinelPath := filepath.Join(path, "sentinel")
+	content := []byte("preserve directory contents")
+	if err := os.WriteFile(sentinelPath, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := NewFileStore(path)
+	if store != nil || err == nil {
+		t.Errorf("读取目录应返回错误而非空存储: store=%v, err=%v", store, err)
+	}
+	var pathErr *os.PathError
+	if !errors.As(err, &pathErr) || pathErr.Path != path {
+		t.Errorf("应保留原始路径读取错误: %v", err)
+	}
+	got, readErr := os.ReadFile(sentinelPath)
+	if readErr != nil || string(got) != string(content) {
+		t.Errorf("读取失败不应移动原目录或改变内容: data=%q, err=%v", got, readErr)
+	}
+	for _, candidate := range []string{path + ".corrupt", path + ".bak.corrupt"} {
+		if _, statErr := os.Stat(candidate); !errors.Is(statErr, os.ErrNotExist) {
+			t.Errorf("非损坏错误不应隔离文件: %s, err=%v", candidate, statErr)
+		}
+	}
+}
 
 func testStore(t *testing.T) (*FileStore, string) {
 	t.Helper()

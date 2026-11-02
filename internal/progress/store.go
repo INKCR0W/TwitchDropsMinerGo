@@ -5,6 +5,7 @@
 package progress
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"sort"
@@ -44,6 +45,9 @@ func NewFileStore(path string) (*FileStore, error) {
 
 	data, err := storage.LoadJSONFile(path, defaultPersisted())
 	if err != nil {
+		if !errors.Is(err, storage.ErrCorrupt) {
+			return nil, fmt.Errorf("加载观看进度失败: %w", err)
+		}
 		if _, quarantineErr := storage.QuarantineCorrupt(path); quarantineErr != nil {
 			return nil, fmt.Errorf("隔离损坏的观看进度文件失败: %w", quarantineErr)
 		}

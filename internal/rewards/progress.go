@@ -1,6 +1,7 @@
 package rewards
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -41,12 +42,19 @@ type persistedProgress struct {
 }
 
 func NewFileStore(path string) (*FileStore, error) {
+	return newFileStore(path, storage.LoadJSONFile[persistedProgress])
+}
+
+func newFileStore(path string, load func(string, persistedProgress) (persistedProgress, error)) (*FileStore, error) {
 	store := &FileStore{path: strings.TrimSpace(path)}
 	if store.path == "" {
 		return nil, fmt.Errorf("reward 进度文件路径不能为空")
 	}
-	data, err := storage.LoadJSONFile(store.path, defaultPersistedProgress())
+	data, err := load(store.path, defaultPersistedProgress())
 	if err != nil {
+		if !errors.Is(err, storage.ErrCorrupt) {
+			return nil, fmt.Errorf("加载 reward 进度失败: %w", err)
+		}
 		if !backupCorruptProgressFile(store.path) && !backupCorruptProgressFile(store.path+".bak") {
 			return nil, fmt.Errorf("加载 reward 进度失败: %w", err)
 		}
