@@ -1,6 +1,7 @@
 package logging
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -60,6 +61,7 @@ type rotatingFile struct {
 	maxBackups int
 	file       *os.File
 	size       int64
+	isClosed   bool
 }
 
 func newRotatingFile(path string, maxSize int64, maxBackups int) (*rotatingFile, error) {
@@ -93,38 +95,55 @@ func (rf *rotatingFile) Write(p []byte) (int, error) {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
 
-	// 关闭后仍可能有被放弃的 goroutine（如超时关闭后残留的组件）尝试写日志：
-	// 返回 os.ErrClosed 而不是解引用 nil 造成 panic（与关闭后的裸 *os.File 行为一致）。
-	if rf.file == nil {
+	if rf.isClosed {
 		return 0, os.ErrClosed
 	}
+	if rf.file == nil {
+		if err := rf.open(); err != nil {
+			return 0, fmt.Errorf("重新打开日志文件失败: %w", err)
+		}
+	}
 
+	var warningErr error
 	if rf.rotationEnabled() && rf.size > 0 && rf.size+int64(len(p)) > rf.maxSize {
 		if err := rf.rotateLocked(); err != nil {
-			// 轮转失败时继续写入当前文件，优先保证不丢日志。
-			fmt.Fprintf(os.Stderr, "警告: 轮转日志文件失败，继续写入当前文件: %v\n", err)
+			status := "已重新打开，继续写入当前文件"
+			if rf.file == nil {
+				status = "重新打开失败，等待下次写入重试"
+			}
+			_, warningErr = fmt.Fprintf(os.Stderr, "警告: 轮转日志文件失败，%s: %v\n", status, err)
+			if warningErr != nil {
+				warningErr = errors.Join(err, fmt.Errorf("输出日志轮转警告失败: %w", warningErr))
+			}
+			if rf.file == nil {
+				return 0, errors.Join(err, warningErr)
+			}
 		}
 	}
 
 	n, err := rf.file.Write(p)
 	rf.size += int64(n)
-	return n, err
+	return n, errors.Join(warningErr, err)
 }
 
 func (rf *rotatingFile) rotateLocked() error {
-	if err := rf.file.Close(); err != nil {
-		return err
+	err := rf.file.Close()
+	// Close 即使返回错误也会使句柄失效，重开失败时保留 nil 供下次写入重试
+	rf.file = nil
+	if err == nil {
+		err = rotateBackups(rf.path, rf.maxBackups)
 	}
-	if err := rotateBackups(rf.path, rf.maxBackups); err != nil {
-		_ = rf.open()
-		return err
+	reopenErr := rf.open()
+	if reopenErr != nil {
+		reopenErr = fmt.Errorf("重新打开日志文件失败: %w", reopenErr)
 	}
-	return rf.open()
+	return errors.Join(err, reopenErr)
 }
 
 func (rf *rotatingFile) Close() error {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
+	rf.isClosed = true
 	if rf.file == nil {
 		return nil
 	}
