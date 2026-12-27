@@ -230,6 +230,32 @@ func TestResolveProgressStampsProgressBeforeGQLRoundTrip(t *testing.T) {
 	}
 }
 
+func TestResolveProgressExcludesQueryTimeFromLocalEstimate(t *testing.T) {
+	t.Parallel()
+
+	now := testTime()
+	game := domain.Game{ID: 1, Name: "Watched"}
+	campaign := mustCampaign(t, campaignSpec(now, "campaign-slow-query", game, now.Add(-time.Hour), now.Add(time.Hour), nil))
+	clock := now
+	scheduler := newTestScheduler(t, testSchedulerOptions{
+		now: func() time.Time { return clock },
+		gqlClient: &fakeGQLClient{doFunc: func(context.Context, gql.Operation) (gql.Response, error) {
+			clock = clock.Add(20 * time.Second)
+			return gql.Response{}, context.DeadlineExceeded
+		}},
+	})
+	scheduler.snapshot = snapshotFromCampaigns(campaign)
+	scheduler.wantedGames = []domain.Game{game}
+	scheduler.lastProgressAt = now.Add(-45 * time.Second)
+
+	channel := domain.Channel{ID: 1, Login: "channel", Stream: &domain.Stream{BroadcastID: 1, Game: &game, DropsEnabled: true}}
+	scheduler.resolveProgress(t.Context(), channel, true)
+
+	if minutes := campaign.Drop("campaign-slow-query-drop").ExtraCurrentMinutes; minutes != 0 {
+		t.Fatalf("距上次进度不足一分钟，不应因查询耗时补分钟，实际补了 %d", minutes)
+	}
+}
+
 func TestResolveProgressSkipsLocalEstimateWhenWatchNotReported(t *testing.T) {
 	t.Parallel()
 

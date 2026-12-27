@@ -3,11 +3,15 @@ package watch
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/gql"
@@ -104,8 +108,8 @@ func TestSendWatchRejectsInvalidPlaylistAndRenewsFailedPlayback(t *testing.T) {
 		{name: "empty playlist", status: 200, body: "#EXTM3U\n#EXT-X-ENDLIST"},
 		{name: "invalid scheme", status: 200, body: "#EXTM3U\nfile:///chunk.ts"},
 		{name: "failed chunk", status: 200, body: "#EXTM3U\nchunk.ts", headStatus: 404},
-		{name: "playlist retry exhausted", getError: fmt.Errorf("HTTP 请求达到最大重试次数 5: 状态码 503")},
-		{name: "chunk retry exhausted", status: 200, body: "#EXTM3U\nchunk.ts", headError: fmt.Errorf("HTTP 请求达到最大重试次数 5: 状态码 503")},
+		{name: "playlist retry exhausted", getError: fmt.Errorf("HTTP 请求达到最大重试次数 2: 状态码 503")},
+		{name: "chunk retry exhausted", status: 200, body: "#EXTM3U\nchunk.ts", headError: fmt.Errorf("HTTP 请求达到最大重试次数 2: 状态码 503")},
 		{name: "caller cancellation", cancelRequest: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -159,6 +163,57 @@ func TestSendWatchRejectsInvalidPlaylistAndRenewsFailedPlayback(t *testing.T) {
 			}
 			if tokenCalls != expectedTokenCalls {
 				t.Fatalf("播放凭据请求次数不匹配: got=%d want=%d", tokenCalls, expectedTokenCalls)
+			}
+		})
+	}
+}
+
+func TestSendWatchTriesFailedRequestTwice(t *testing.T) {
+	t.Parallel()
+	const (
+		masterPath   = "/api/channel/hls/watcher.m3u8"
+		playlistPath = "/live.m3u8"
+		chunkPath    = "/chunk.ts"
+	)
+	for _, failedPath := range []string{masterPath, playlistPath, chunkPath} {
+		t.Run(failedPath, func(t *testing.T) {
+			t.Parallel()
+			var failures atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case failedPath:
+					failures.Add(1)
+					w.WriteHeader(http.StatusServiceUnavailable)
+				case masterPath:
+					_, _ = io.WriteString(w, "#EXTM3U\nhttps://cdn.example"+playlistPath)
+				case playlistPath:
+					_, _ = io.WriteString(w, "#EXTM3U\nhttps://cdn.example"+chunkPath)
+				}
+			}))
+			defer server.Close()
+			client, err := httpclient.New(httpclient.Options{Sleep: func(context.Context, time.Duration) error { return nil }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tracker := newTestTracker(t, testTrackerOptions{
+				gqlClient: &fakeGQLClient{doFunc: func(context.Context, gql.Operation) (gql.Response, error) {
+					return gql.Response{Data: map[string]any{"streamPlaybackAccessToken": map[string]any{"value": "token", "signature": "sig"}}}, nil
+				}},
+				httpClient: &fakeHTTPClient{callFunc: func(request httpclient.Request) (httpclient.Response, error) {
+					target, err := url.Parse(request.URL)
+					if err != nil {
+						return httpclient.Response{}, err
+					}
+					request.URL = server.URL + target.Path
+					return client.Do(t.Context(), request)
+				}},
+			})
+			tracker.AddChannel(domain.Channel{ID: 88, Login: "watcher", Stream: &domain.Stream{BroadcastID: 1234}})
+			if ok, err := tracker.SendWatch(t.Context(), 88); ok || err == nil {
+				t.Fatalf("请求持续失败时不应报告成功: %v, %v", ok, err)
+			}
+			if failures.Load() != 2 {
+				t.Fatalf("心跳请求应最多尝试 2 次，实际为 %d", failures.Load())
 			}
 		})
 	}

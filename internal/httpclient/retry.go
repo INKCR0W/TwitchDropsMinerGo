@@ -4,9 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
-	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"time"
@@ -39,45 +37,18 @@ func (c *Client) shouldInvalidate(invalidateAfter time.Time) bool {
 	return !c.now().UTC().Add(c.requestTimeout).Before(invalidateAfter.UTC())
 }
 
-func (c *Client) retryExhausted(attempt int) bool {
-	if c == nil || c.maxAttempts <= 0 {
-		return false
-	}
-
-	return attempt >= c.maxAttempts
-}
-
-func isRetryableRequestError(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return false
-	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return true
-	}
-
-	var certificateInvalidError x509.CertificateInvalidError
-	if errors.As(err, &certificateInvalidError) {
-		return false
-	}
-	var hostnameError x509.HostnameError
-	if errors.As(err, &hostnameError) {
-		return false
-	}
-	var unknownAuthorityError x509.UnknownAuthorityError
-	if errors.As(err, &unknownAuthorityError) {
-		return false
-	}
-
-	var netError net.Error
-	return errors.As(err, &netError)
-}
-
-func readResponse(httpResponse *http.Response) (Response, error) {
-	if httpResponse == nil {
-		return Response{}, fmt.Errorf("响应为空")
+// send 完成一次尝试：发出请求并读完响应体
+func (c *Client) send(httpRequest *http.Request) (Response, error) {
+	httpResponse, err := c.httpClient.Do(httpRequest)
+	if err != nil {
+		// 播放列表 URL 带有签名凭据，网络错误也不能将查询参数写入日志
+		var urlError *url.Error
+		if errors.As(err, &urlError) {
+			redacted := *urlError
+			redacted.URL = sanitizeURL(urlError.URL)
+			err = &redacted
+		}
+		return Response{}, err
 	}
 	defer func() {
 		_ = httpResponse.Body.Close()
@@ -93,6 +64,15 @@ func readResponse(httpResponse *http.Response) (Response, error) {
 		Header:     httpResponse.Header.Clone(),
 		Body:       body,
 	}, nil
+}
+
+func isCertificateError(err error) bool {
+	var certificateInvalidError x509.CertificateInvalidError
+	var hostnameError x509.HostnameError
+	var unknownAuthorityError x509.UnknownAuthorityError
+	return errors.As(err, &certificateInvalidError) ||
+		errors.As(err, &hostnameError) ||
+		errors.As(err, &unknownAuthorityError)
 }
 
 func (c *Client) logRetry(method string, rawURL string, attempt int, delay time.Duration, statusCode int, err error) {

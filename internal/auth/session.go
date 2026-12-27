@@ -120,7 +120,9 @@ func (s *State) ImportSession(ctx context.Context, session Session) error {
 	if session.ClientID != s.clientInfo.ClientID {
 		return fmt.Errorf("登录会话 Client-ID 与当前客户端不匹配")
 	}
-	s.validateMu.Lock()
+	if err := s.validateMu.Lock(ctx); err != nil {
+		return err
+	}
 	defer s.validateMu.Unlock()
 	validated, status, err := s.validateAccessToken(ctx, session.AccessToken)
 	if err != nil {

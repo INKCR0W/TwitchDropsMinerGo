@@ -206,11 +206,23 @@ type portableFixture struct {
 	oldCalls    atomic.Int32
 	newCalls    atomic.Int32
 	deviceCalls atomic.Int32
+
+	stallValidation atomic.Bool // 校验请求一直不响应
+	stalled         chan struct{}
+}
+
+func (f *portableFixture) waitForStalledValidation(t *testing.T) {
+	t.Helper()
+	select {
+	case <-f.stalled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("校验请求未到达服务端")
+	}
 }
 
 func newPortableFixture(t *testing.T, cookie string) *portableFixture {
 	t.Helper()
-	f := &portableFixture{}
+	f := &portableFixture{stalled: make(chan struct{}, 1)}
 	var err error
 	f.layout, err = runtime.ResolveLayout(t.TempDir())
 	if err != nil {
@@ -231,6 +243,11 @@ func newPortableFixture(t *testing.T, cookie string) *portableFixture {
 		if r.URL.Path != "/validate" {
 			t.Error("意外的认证请求")
 			w.WriteHeader(404)
+			return
+		}
+		if f.stallValidation.Load() {
+			f.stalled <- struct{}{}
+			<-r.Context().Done()
 			return
 		}
 		status, user := int(f.oldStatus.Load()), "7"
@@ -412,5 +429,32 @@ func TestPortableAuthExplicitImportCanReplaceValidCookie(t *testing.T) {
 	}
 	if f.state.Snapshot().UserID != 42 || f.state.Snapshot().AccessToken != "new-token" {
 		t.Fatal("显式导入未能切换已登录账号")
+	}
+}
+
+func TestPortableAuthStopsWaitingForStalledValidationWhenContextEnds(t *testing.T) {
+	f := newPortableFixture(t, "old-token")
+	f.stallValidation.Store(true)
+
+	holderCtx, stopHolder := context.WithCancel(t.Context())
+	holderDone := make(chan error, 1)
+	go func() { holderDone <- f.state.Validate(holderCtx) }()
+	defer func() {
+		stopHolder()
+		<-holderDone
+	}()
+	f.waitForStalledValidation(t)
+
+	waiterCtx, cancelWaiter := context.WithCancel(t.Context())
+	waiterDone := make(chan error, 1)
+	go func() { waiterDone <- f.state.Validate(waiterCtx) }()
+	cancelWaiter()
+	select {
+	case err := <-waiterDone:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("应返回 context.Canceled，实际为 %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ctx 已取消，不应继续等待正在进行的校验")
 	}
 }

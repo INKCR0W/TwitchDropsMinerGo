@@ -10,19 +10,19 @@ import (
 
 func TestBindUserRequiresValidatedStateAndKeepsIdentity(t *testing.T) {
 	state, _ := sessionTestState(t, 200, httpclient.AndroidAppClient.ClientID, "7")
-	if _, err := state.BindUser(); err == nil {
+	if _, err := state.BindUser(t.Context()); err == nil {
 		t.Fatal("未认证状态不应绑定账号")
 	}
 	if err := state.ImportSession(context.Background(), Session{Version: SessionVersion, ClientID: httpclient.AndroidAppClient.ClientID, AccessToken: "token"}); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		if id, err := state.BindUser(); err != nil || id != 7 {
+		if id, err := state.BindUser(t.Context()); err != nil || id != 7 {
 			t.Fatalf("重复绑定不匹配: id=%d err=%v", id, err)
 		}
 	}
 	state.Clear()
-	if _, err := state.BindUser(); err == nil {
+	if _, err := state.BindUser(t.Context()); err == nil {
 		t.Fatal("清空后的状态需重新校验")
 	}
 	if state.boundUserID != 7 {
@@ -49,7 +49,7 @@ func TestBoundUserRejectsDifferentValidatedIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if id, err := state.BindUser(); err != nil || id != 7 {
+			if id, err := state.BindUser(t.Context()); err != nil || id != 7 {
 				t.Fatalf("bind: id=%d err=%v", id, err)
 			}
 			if mode == "import" {

@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"sync"
 
 	"twitchdropsminergo/internal/auth"
 	"twitchdropsminergo/internal/runtime"
@@ -19,7 +18,7 @@ type sessionImporter interface {
 
 type portableAuthState struct {
 	*auth.State
-	mu          sync.Mutex
+	mu          auth.ContextMutex
 	sessionFile string
 	logger      *slog.Logger
 }
@@ -28,7 +27,9 @@ func (s *portableAuthState) Validate(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	s.mu.Lock()
+	if err := s.mu.Lock(ctx); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	err := s.State.Validate(ctx)
 	if !errors.Is(err, auth.ErrLoginRequired) {

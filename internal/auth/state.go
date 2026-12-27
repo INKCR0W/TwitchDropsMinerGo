@@ -57,7 +57,7 @@ type State struct {
 	onAuthenticated    func()
 	revalidateInterval time.Duration
 
-	validateMu      sync.Mutex
+	validateMu      ContextMutex
 	mu              sync.Mutex
 	userID          int64
 	boundUserID     int64
@@ -147,7 +147,9 @@ func (s *State) Validate(ctx context.Context) error {
 		ctx = context.Background()
 	}
 
-	s.validateMu.Lock()
+	if err := s.validateMu.Lock(ctx); err != nil {
+		return err
+	}
 	defer s.validateMu.Unlock()
 
 	s.mu.Lock()

@@ -21,7 +21,7 @@ func initializeAccountProgress(ctx context.Context, layout runtime.Layout, state
 	if err := state.Validate(validateCtx); err != nil {
 		return accountProgressStores{}, fmt.Errorf("初始化账号进度前认证失败: %w", err)
 	}
-	userID, err := state.BindUser()
+	userID, err := state.BindUser(validateCtx)
 	if err != nil {
 		return accountProgressStores{}, err
 	}

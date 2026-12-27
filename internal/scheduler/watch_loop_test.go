@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"twitchdropsminergo/internal/domain"
@@ -89,6 +90,56 @@ func TestWatchLoopSendsWatchAndBumpsMinutesOnFallback(t *testing.T) {
 	}
 }
 
+func TestWatchLoopKeepsSendingWhileProgressQueryStalls(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now()
+		game := domain.Game{ID: 1, Name: "Watched"}
+		campaign := mustCampaign(t, campaignSpec(now, "campaign-stalled-query", game, now.Add(-time.Hour), now.Add(time.Hour), nil))
+		tracker := newFakeTracker()
+		tracker.applyChannel(domain.Channel{ID: 99, Login: "channel", Stream: &domain.Stream{BroadcastID: 999, Game: &game, DropsEnabled: true}})
+		var sentAt []time.Time
+		tracker.sendWatchFunc = func(context.Context, int64) (bool, error) {
+			sentAt = append(sentAt, time.Now())
+			return true, nil
+		}
+		queries := 0
+		scheduler := newTestScheduler(t, testSchedulerOptions{
+			tracker: tracker,
+			now:     time.Now,
+			gqlClient: &fakeGQLClient{doFunc: func(ctx context.Context, _ gql.Operation) (gql.Response, error) {
+				queries++
+				<-ctx.Done()
+				return gql.Response{}, ctx.Err()
+			}},
+		})
+		scheduler.snapshot = snapshotFromCampaigns(campaign)
+		scheduler.wantedGames = []domain.Game{game}
+		scheduler.channels = tracker.snapshot()
+		scheduler.watch(99)
+
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+		defer cancel()
+		scheduler.wg.Add(1)
+		go scheduler.watchLoop(ctx)
+		scheduler.wg.Wait()
+
+		maxGap := DefaultProgressDelay + DefaultWatchInterval
+		sentAt = append(sentAt, time.Now())
+		for index := 1; index < len(sentAt); index++ {
+			if gap := sentAt[index].Sub(sentAt[index-1]); gap > maxGap {
+				t.Fatalf("第 %d 次心跳后中断了 %s，超过 %s", index, gap, maxGap)
+			}
+		}
+		if queries < 2 {
+			t.Fatalf("应多次查询进度，实际为 %d 次", queries)
+		}
+		if campaign.Drop("campaign-stalled-query-drop").ExtraCurrentMinutes == 0 {
+			t.Fatal("查询超时后应回退到本地补分钟")
+		}
+	})
+}
+
 func TestShouldEstimateProgressUsesMinuteInterval(t *testing.T) {
 	t.Parallel()
 
@@ -96,18 +147,18 @@ func TestShouldEstimateProgressUsesMinuteInterval(t *testing.T) {
 	scheduler := newTestScheduler(t, testSchedulerOptions{})
 
 	scheduler.lastProgressAt = now.Add(-20 * time.Second)
-	if scheduler.shouldEstimateProgress() {
+	if scheduler.shouldEstimateProgress(scheduler.nowUTC()) {
 		t.Fatal("观看周期结束但未满一分钟时不应查询进度")
 	}
 
 	// 观看请求每 20 秒发送一次，本地补分钟不能随之加速
 	scheduler.lastProgressAt = now.Add(-time.Minute)
-	if !scheduler.shouldEstimateProgress() {
+	if !scheduler.shouldEstimateProgress(scheduler.nowUTC()) {
 		t.Fatal("距上次进度满一分钟时应走 GQL 兜底")
 	}
 
 	scheduler.lastProgressAt = time.Time{}
-	if !scheduler.shouldEstimateProgress() {
+	if !scheduler.shouldEstimateProgress(scheduler.nowUTC()) {
 		t.Fatal("从未收到过进度时应走 GQL 兜底")
 	}
 }
@@ -151,7 +202,7 @@ func TestProgressFallbackPreservesMinuteRemainder(t *testing.T) {
 				{645200 * time.Millisecond, 4},
 			} {
 				now = start.Add(step.elapsed)
-				if scheduler.shouldEstimateProgress() {
+				if scheduler.shouldEstimateProgress(scheduler.nowUTC()) {
 					scheduler.resolveProgress(context.Background(), channel, true)
 				}
 				if got := campaign.Drop("campaign-jitter-drop").ExtraCurrentMinutes; got != step.minutes {

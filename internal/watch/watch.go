@@ -12,6 +12,9 @@ import (
 	"twitchdropsminergo/internal/httpclient"
 )
 
+// 心跳由外层循环每 20 秒重来一次，单个请求反复重试只会拖住换台
+const watchRequestMaxAttempts = 2
+
 func (t *Tracker) SendWatch(ctx context.Context, channelID int64) (bool, error) {
 	if t == nil {
 		return false, fmt.Errorf("watch 跟踪器未初始化")
@@ -38,7 +41,8 @@ func (t *Tracker) SendWatch(ctx context.Context, channelID int64) (bool, error) 
 		Method: http.MethodGet,
 		URL:    playlistURL,
 		// Twitch CDN 会在播放列表返回后断开连接，避免复用即将失效的连接
-		Headers: http.Header{"Connection": {"close"}},
+		Headers:     http.Header{"Connection": {"close"}},
+		MaxAttempts: watchRequestMaxAttempts,
 	})
 	if err != nil {
 		if ctx.Err() == nil {
@@ -56,7 +60,11 @@ func (t *Tracker) SendWatch(ctx context.Context, channelID int64) (bool, error) 
 		return false, fmt.Errorf("解析视频分片列表失败: %w", err)
 	}
 	for _, chunkURL := range chunks {
-		response, err := t.httpClient.Do(ctx, httpclient.Request{Method: http.MethodHead, URL: chunkURL})
+		response, err := t.httpClient.Do(ctx, httpclient.Request{
+			Method:      http.MethodHead,
+			URL:         chunkURL,
+			MaxAttempts: watchRequestMaxAttempts,
+		})
 		if err != nil {
 			if ctx.Err() == nil {
 				t.setStreamPlaylistURL(channel, "")
@@ -99,7 +107,11 @@ func (t *Tracker) fetchStreamPlaylistURL(ctx context.Context, channel domain.Cha
 	}
 	query := url.Values{"sig": {signature}, "token": {value}}
 	masterURL := "https://usher.ttvnw.net/api/channel/hls/" + url.PathEscape(channel.Login) + ".m3u8?" + query.Encode()
-	master, err := t.httpClient.Do(ctx, httpclient.Request{Method: http.MethodGet, URL: masterURL})
+	master, err := t.httpClient.Do(ctx, httpclient.Request{
+		Method:      http.MethodGet,
+		URL:         masterURL,
+		MaxAttempts: watchRequestMaxAttempts,
+	})
 	if err != nil {
 		return "", fmt.Errorf("获取直播播放列表失败: %w", err)
 	}

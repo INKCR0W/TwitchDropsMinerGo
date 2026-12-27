@@ -1,13 +1,18 @@
 package auth
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+)
 
 // BindUser 将已验证账号绑定到本次服务生命周期，后续认证只允许同账号续期
-func (s *State) BindUser() (int64, error) {
+func (s *State) BindUser(ctx context.Context) (int64, error) {
 	if s == nil {
 		return 0, fmt.Errorf("认证状态未初始化")
 	}
-	s.validateMu.Lock()
+	if err := s.validateMu.Lock(ctx); err != nil {
+		return 0, err
+	}
 	defer s.validateMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -69,6 +68,7 @@ type Request struct {
 	Headers         http.Header
 	Body            []byte
 	InvalidateAfter time.Time
+	MaxAttempts     int // 0 表示使用客户端的默认次数
 }
 
 func New(options Options) (*Client, error) {
@@ -190,9 +190,12 @@ func (c *Client) Do(ctx context.Context, request Request) (Response, error) {
 		return Response{}, err
 	}
 
-	attempt := 0
-	for {
-		attempt++
+	maxAttempts := request.MaxAttempts
+	if maxAttempts <= 0 {
+		maxAttempts = c.maxAttempts
+	}
+
+	for attempt := 1; ; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return Response{}, err
 		}
@@ -206,54 +209,28 @@ func (c *Client) Do(ctx context.Context, request Request) (Response, error) {
 		}
 		httpRequest.Header = headers.Clone()
 
-		httpResponse, err := c.httpClient.Do(httpRequest)
-		if err != nil {
-			// 播放列表 URL 带有签名凭据，网络错误也不能将查询参数写入日志
-			var urlError *url.Error
-			if errors.As(err, &urlError) {
-				redacted := *urlError
-				redacted.URL = sanitizeURL(urlError.URL)
-				err = &redacted
+		response, err := c.send(httpRequest)
+		if err == nil && response.StatusCode < 500 {
+			return response, nil
+		}
+		// 单次请求超时也满足 errors.Is(err, context.DeadlineExceeded)，只有 ctx 能说明是调用方结束
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return Response{}, ctxErr
+		}
+		if isCertificateError(err) {
+			return Response{}, fmt.Errorf("请求失败: %w", err)
+		}
+		if attempt >= maxAttempts {
+			if err == nil {
+				err = fmt.Errorf("状态码 %d", response.StatusCode)
 			}
-			if !isRetryableRequestError(err) {
-				return Response{}, fmt.Errorf("请求失败: %w", err)
-			}
-			if c.retryExhausted(attempt) {
-				return Response{}, fmt.Errorf("HTTP 请求达到最大重试次数 %d: %w", c.maxAttempts, err)
-			}
-			delay := backoff.Next()
-			c.logRetry(method, request.URL, attempt, delay, 0, err)
-			if err := c.sleep(ctx, delay); err != nil {
-				return Response{}, err
-			}
-			continue
-		} else {
-			response, readErr := readResponse(httpResponse)
-			if readErr == nil {
-				if response.StatusCode < 500 {
-					return response, nil
-				}
-				if c.retryExhausted(attempt) {
-					return Response{}, fmt.Errorf("HTTP 请求达到最大重试次数 %d: 状态码 %d", c.maxAttempts, response.StatusCode)
-				}
-				delay := backoff.Next()
-				c.logRetry(method, request.URL, attempt, delay, response.StatusCode, nil)
-				if err := c.sleep(ctx, delay); err != nil {
-					return Response{}, err
-				}
-				continue
-			} else if !isRetryableRequestError(readErr) {
-				return Response{}, fmt.Errorf("读取响应失败: %w", readErr)
-			}
-			if c.retryExhausted(attempt) {
-				return Response{}, fmt.Errorf("HTTP 请求达到最大重试次数 %d: %w", c.maxAttempts, readErr)
-			}
-			delay := backoff.Next()
-			c.logRetry(method, request.URL, attempt, delay, 0, readErr)
-			if err := c.sleep(ctx, delay); err != nil {
-				return Response{}, err
-			}
-			continue
+			return Response{}, fmt.Errorf("HTTP 请求达到最大重试次数 %d: %w", maxAttempts, err)
+		}
+
+		delay := backoff.Next()
+		c.logRetry(method, request.URL, attempt, delay, response.StatusCode, err)
+		if err := c.sleep(ctx, delay); err != nil {
+			return Response{}, err
 		}
 	}
 }

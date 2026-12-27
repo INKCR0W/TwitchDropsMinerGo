@@ -62,7 +62,7 @@ func testPortableBoundUserRejectsAccountSwitch(t *testing.T, clear bool) {
 	if err := f.state.Validate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.state.BindUser(); err != nil {
+	if _, err := f.state.BindUser(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.ReadFile(f.layout.CookiesFile)
@@ -96,7 +96,7 @@ func TestPortableBoundUserAllowsSameAccountRenewal(t *testing.T) {
 	if err := f.state.Validate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.state.BindUser(); err != nil {
+	if _, err := f.state.BindUser(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	f.state.Invalidate()
