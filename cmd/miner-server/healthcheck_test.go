@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"twitchdropsminergo/internal/app"
+	"twitchdropsminergo/internal/auth"
 	"twitchdropsminergo/internal/runtime"
 	"twitchdropsminergo/internal/storage"
 )
@@ -81,10 +82,21 @@ func TestHealthcheckState(t *testing.T) {
 			s.Healthy = false
 			s.Schedule.LastError = "持续失败"
 		}, wantErr: "持续失败"},
-		{name: "顶层错误兜底", mutate: func(s *app.RuntimeState) {
+		{name: "未登录时的启动错误", mutate: func(s *app.RuntimeState) {
 			s.Healthy = false
-			s.LastError = "启动失败"
-		}, wantErr: "启动失败"},
+			s.Auth.LoggedIn = false
+			s.LastError = "代理拒绝连接"
+		}, wantErr: "代理拒绝连接"},
+		{name: "启动错误先于上次运行留下的调度错误", mutate: func(s *app.RuntimeState) {
+			s.Healthy = false
+			s.LastError = "代理拒绝连接"
+			s.Schedule.LastError = "持续失败"
+		}, wantErr: "代理拒绝连接"},
+		{name: "运行中登录失效", mutate: func(s *app.RuntimeState) {
+			s.Healthy = false
+			s.Auth.LoggedIn = false
+			s.Schedule.LastError = auth.ErrLoginRequired.Error()
+		}, wantErr: auth.ErrLoginRequired.Error()},
 	}
 
 	for _, tc := range cases {

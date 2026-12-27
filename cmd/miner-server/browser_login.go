@@ -92,7 +92,7 @@ func ensureStartupLogin(ctx context.Context, canInteract bool, validate func(con
 		return ctx.Err()
 	}
 	if !errors.Is(err, auth.ErrLoginRequired) {
-		logger.Warn("启动时暂未完成认证校验，将由调度器继续重试", "error", err)
+		logger.Warn("启动时暂未完成认证校验，将继续重试", "error", err)
 		return nil
 	}
 	return login(ctx)

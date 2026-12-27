@@ -154,7 +154,7 @@ func run(args []string) int {
 	if err := ensureStartupLogin(ctx, term.IsTerminal(int(os.Stdin.Fd())), authState.Validate, func(ctx context.Context) error {
 		return interactiveLogin(ctx, os.Stdin, os.Stdout, baseAuthState)
 	}, logger); err != nil {
-		return failRun(application, logger, "启动前登录失败", err)
+		return failStartup(ctx, application, logger, "启动前登录失败", err)
 	}
 
 	gqlClient, err := gql.NewClient(gql.ClientOptions{
@@ -170,9 +170,12 @@ func run(args []string) int {
 		return failRun(application, logger, "初始化 GQL 客户端失败", err)
 	}
 
+	if err := waitForAuthentication(ctx, authState.Validate, application, logger); err != nil {
+		return failStartup(ctx, application, logger, "启动认证失败", err)
+	}
 	accountProgress, err := initializeAccountProgress(ctx, layout, authState)
 	if err != nil {
-		return failRun(application, logger, "初始化账号进度存储失败", err)
+		return failStartup(ctx, application, logger, "初始化账号进度存储失败", err)
 	}
 	rewardProgress, watchProgress := accountProgress.rewards, accountProgress.watch
 
@@ -267,6 +270,15 @@ func parseArgs(args []string) (cliOptions, error) {
 	}
 
 	return options, nil
+}
+
+// failStartup 在启动等待期间区分正常停止与失败
+func failStartup(ctx context.Context, application *app.App, logger *slog.Logger, message string, err error) int {
+	if ctx.Err() != nil {
+		logger.Info("启动期间收到停止信号，服务停止")
+		return 0
+	}
+	return failRun(application, logger, message, err)
 }
 
 func failRun(application *app.App, logger *slog.Logger, message string, err error) int {

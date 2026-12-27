@@ -41,12 +41,13 @@ func healthcheckState(state app.RuntimeState, now time.Time) error {
 		return nil
 	}
 
-	reason := strings.TrimSpace(state.Schedule.LastError)
-	if !state.Auth.LoggedIn {
-		reason = "等待 Twitch 登录授权"
-	}
+	// 服务运行后会清空顶层错误，它存在时总比 Schedule 中的错误新
+	reason := strings.TrimSpace(state.LastError)
 	if reason == "" {
-		reason = strings.TrimSpace(state.LastError)
+		reason = strings.TrimSpace(state.Schedule.LastError)
+	}
+	if reason == "" && !state.Auth.LoggedIn {
+		reason = "等待 Twitch 登录授权"
 	}
 	if reason == "" {
 		reason = "未知原因"
