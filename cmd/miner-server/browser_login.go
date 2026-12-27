@@ -128,7 +128,7 @@ func readManualCallback(ctx context.Context, input io.Reader) (callback string, 
 			return readHiddenCallback(input)
 		}
 	}
-	return waitManualCallback(ctx, readLine)
+	return awaitInput(ctx, readLine)
 }
 
 func readHiddenCallback(input io.Reader) (string, error) {
@@ -146,24 +146,25 @@ func readHiddenCallback(input io.Reader) (string, error) {
 	return strings.TrimSpace(line), nil
 }
 
-func waitManualCallback(ctx context.Context, readLine func() (string, error)) (string, error) {
+func awaitInput[T any](ctx context.Context, read func() (T, error)) (T, error) {
 	type result struct {
-		line string
-		err  error
+		value T
+		err   error
 	}
+	var none T
 	// CLI 只接收一次输入，取消后直接退出，不重复创建仍阻塞的读取协程
 	completed := make(chan result, 1)
 	go func() {
-		line, err := readLine()
-		completed <- result{line: line, err: err}
+		value, err := read()
+		completed <- result{value: value, err: err}
 	}()
 	select {
 	case <-ctx.Done():
-		return "", ctx.Err()
-	case value := <-completed:
+		return none, ctx.Err()
+	case input := <-completed:
 		if err := ctx.Err(); err != nil {
-			return "", err
+			return none, err
 		}
-		return value.line, value.err
+		return input.value, input.err
 	}
 }

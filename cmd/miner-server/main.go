@@ -100,7 +100,7 @@ func run(args []string) int {
 		return runBrowserLogin(ctx, layout, settings, logger, os.Stdin, os.Stdout)
 	}
 	if options.ImportSession != "" {
-		return runSessionImport(layout, settings, logger, options.ImportSession, os.Stdin, os.Stdout)
+		return runSessionImport(ctx, layout, settings, logger, options.ImportSession, os.Stdin, os.Stdout)
 	}
 
 	switch outcome, err := config.EnsureFile(layout.SettingsFile, settings); {
