@@ -3,8 +3,9 @@ package main
 import (
 	"context"
 	"errors"
-	"strings"
+	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"twitchdropsminergo/internal/auth"
@@ -50,24 +51,80 @@ func TestRunServiceStopsOnCancellation(t *testing.T) {
 	}
 }
 
-func TestRunServiceReturnsFirstWorkerError(t *testing.T) {
+func TestRunServiceReturnsErrorOfWorkerExitingBeforeStop(t *testing.T) {
 	t.Parallel()
 
-	service := stubRunner{
-		run: func(context.Context) error {
-			return errors.New("worker failed")
-		},
-	}
+	for name, workerErr := range map[string]error{
+		"普通错误": errors.New("worker failed"),
+		"请求超时": fmt.Errorf("拉取库存失败: %w", context.DeadlineExceeded),
+		"内部取消": fmt.Errorf("拉取库存失败: %w", context.Canceled),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			err := runServiceWithTimeout(ctx, cancel, 5*time.Second,
+				namedRunner{name: "应用状态持久化", runner: stubRunner{}},
+				namedRunner{name: "调度服务", runner: stubRunner{
+					run: func(context.Context) error { return workerErr },
+				}},
+			)
+			if !errors.Is(err, workerErr) {
+				t.Fatalf("期望返回 %v，实际为 %v", workerErr, err)
+			}
+		})
+	}
+}
+
+func TestRunServicePrefersFirstExitOverShutdownError(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	err := runServiceWithTimeout(ctx, cancel, 200*time.Millisecond,
-		namedRunner{name: "应用状态持久化", runner: stubRunner{}},
-		namedRunner{name: "调度服务", runner: service},
+	exitErr := errors.New("worker failed")
+	err := runServiceWithTimeout(ctx, cancel, 5*time.Second,
+		namedRunner{name: "应用状态持久化", runner: stubRunner{
+			run: func(ctx context.Context) error {
+				<-ctx.Done()
+				return errors.New("shutdown failed")
+			},
+		}},
+		namedRunner{name: "调度服务", runner: stubRunner{
+			run: func(context.Context) error { return exitErr },
+		}},
 	)
-	if err == nil || !strings.Contains(err.Error(), "worker failed") {
-		t.Fatalf("期望返回首个 worker 错误，实际为 %v", err)
+	if !errors.Is(err, exitErr) {
+		t.Fatalf("期望返回先退出组件的错误，实际为 %v", err)
+	}
+}
+
+func TestRunServiceIgnoresContextErrorsAfterStop(t *testing.T) {
+	t.Parallel()
+
+	for _, workerErr := range []error{context.Canceled, context.DeadlineExceeded} {
+		t.Run(workerErr.Error(), func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				time.AfterFunc(time.Second, cancel)
+
+				err := runServiceWithTimeout(ctx, cancel, 5*time.Second,
+					namedRunner{name: "调度服务", runner: stubRunner{
+						run: func(ctx context.Context) error {
+							<-ctx.Done()
+							return workerErr
+						},
+					}},
+				)
+				if err != nil {
+					t.Fatalf("收到停止信号后应正常停机: %v", err)
+				}
+			})
+		})
 	}
 }
 

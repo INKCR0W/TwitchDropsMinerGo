@@ -67,10 +67,15 @@ func runServiceWithTimeout(ctx context.Context, stop context.CancelFunc, shutdow
 		pending[worker.name] = struct{}{}
 	}
 
+	var earlyExitErr error
 	select {
 	case result := <-resultCh:
 		results[result.name] = result.err
 		delete(pending, result.name)
+		// stop 会取消同一个 ctx，只有此刻能区分组件自行退出与正常停止
+		if ctx.Err() == nil {
+			earlyExitErr = result.err
+		}
 	case <-ctx.Done():
 	}
 
@@ -97,22 +102,14 @@ func runServiceWithTimeout(ctx context.Context, stop context.CancelFunc, shutdow
 		}
 	}
 
-	orderedErrors := make([]error, 0, len(activeWorkers))
-	for _, worker := range activeWorkers {
-		orderedErrors = append(orderedErrors, results[worker.name])
+	if earlyExitErr != nil {
+		return earlyExitErr
 	}
-	return firstRuntimeError(orderedErrors...)
-}
-
-func firstRuntimeError(errorsToCheck ...error) error {
-	for _, err := range errorsToCheck {
-		if err == nil {
-			continue
+	for _, worker := range activeWorkers {
+		err := results[worker.name]
+		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			return err
 		}
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			continue
-		}
-		return err
 	}
 	return nil
 }
