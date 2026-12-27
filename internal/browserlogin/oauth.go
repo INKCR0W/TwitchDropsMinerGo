@@ -25,7 +25,9 @@ func callbackToken(raw, state string) (string, error) {
 	if err != nil {
 		return "", nil
 	}
-	if u.Scheme != "https" || u.Host != "www.twitch.tv" || u.Path != "/" || u.User != nil {
+	// 手机浏览器打开 www.twitch.tv 会被重定向到 m.twitch.tv
+	trustedHost := u.Host == "www.twitch.tv" || u.Host == "m.twitch.tv"
+	if u.Scheme != "https" || !trustedHost || u.Path != "/" || u.User != nil {
 		return "", nil
 	}
 	query, err := url.ParseQuery(u.RawQuery)

@@ -34,6 +34,11 @@ func TestCallbackRequiresTrustedOriginAndState(t *testing.T) {
 		{"https://www.twitch.tv/?other=value", false, ""},
 		{"https://www.twitch.tv/?access_token=secret&token_type=bearer&state=valid", false, ""},
 		{"https://evil.test/?error=access_denied&state=valid", false, ""},
+		{"https://m.twitch.tv/?desktop-redirect=true#access_token=secret&scope=&state=valid&token_type=bearer", false, "secret"},
+		{"https://m.twitch.tv/?desktop-redirect=true#access_token=secret&scope=&state=wrong&token_type=bearer", true, ""},
+		{"https://m.twitch.tv/?error=access_denied&state=valid&desktop-redirect=true", true, ""},
+		{"https://evilm.twitch.tv/#access_token=secret&token_type=bearer&state=valid", false, ""},
+		{"https://m.twitch.tv.evil.example/#access_token=secret&token_type=bearer&state=valid", false, ""},
 	} {
 		token, err := callbackToken(tt.raw, "valid")
 		if (err != nil) != tt.err || token != tt.token {
