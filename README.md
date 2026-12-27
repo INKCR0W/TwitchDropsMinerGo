@@ -41,7 +41,6 @@ docker compose logs -f miner
 | `priority_mode` | `priority_only` 只挂优先列表；`ending_soonest` 即将结束优先；`low_availability_first` 可用频道少的优先；`smart_balance` 智能排序 |
 | `enable_badges_emotes` | 是否参与徽章、表情活动，默认 `false` |
 | `proxy` | 代理地址，如 `http://127.0.0.1:7890` |
-| `mainland.enabled` | 大陆直连模式，默认 `false`；开启后优先于代理，效果取决于网络 |
 
 运行数据保存在 `runtime/`，Docker 中挂载到 `/data`。可用 `-runtime-dir` 更换目录。登录回调地址和 `state/cookies.json` 含凭据，请勿公开。
 

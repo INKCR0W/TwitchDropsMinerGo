@@ -105,11 +105,11 @@ func run(args []string) int {
 
 	switch outcome, err := config.EnsureFile(layout.SettingsFile, settings); {
 	case err != nil:
-		logger.Warn("补全配置文件失败,沿用内存配置继续", "error", err)
+		logger.Warn("更新配置文件失败,沿用内存配置继续", "error", err)
 	case outcome == config.EnsureCreated:
 		logger.Info("已创建配置文件")
 	case outcome == config.EnsureUpdated:
-		logger.Info("配置文件已更新以包含新增配置项")
+		logger.Info("配置文件已更新为当前版本的格式")
 	}
 
 	clearPendingLogin(logger, layout.PendingLoginFile)()
@@ -125,16 +125,12 @@ func run(args []string) int {
 		return 1
 	}
 
-	mainlandDialer := newMainlandDialer(application.Settings(), logger)
-	defer mainlandDialer.Close()
-
 	clientInfo := httpclient.AndroidAppClient
 	httpClient, err := httpclient.New(httpclient.Options{
-		Logger:         logger,
-		Settings:       application.Settings(),
-		CookiesPath:    layout.CookiesFile,
-		ClientInfo:     clientInfo,
-		DialTLSContext: mainlandDialerTLS(mainlandDialer),
+		Logger:      logger,
+		Settings:    application.Settings(),
+		CookiesPath: layout.CookiesFile,
+		ClientInfo:  clientInfo,
 	})
 	if err != nil {
 		return failRun(application, logger, "初始化 HTTP 客户端失败", err)
@@ -206,8 +202,7 @@ func run(args []string) int {
 		HeadersProvider: authState.HeadersProvider(auth.HeadersOptions{
 			UserAgent: clientInfo.UserAgent,
 		}),
-		ProxyURL:          application.Settings().Proxy,
-		NetDialTLSContext: mainlandDialerTLS(mainlandDialer),
+		ProxyURL: application.Settings().Proxy,
 	})
 	if err != nil {
 		return failRun(application, logger, "初始化 PubSub 管理器失败", err)

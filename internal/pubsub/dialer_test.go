@@ -1,73 +1,62 @@
 package pubsub
 
 import (
-	"context"
-	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"testing"
+
+	"github.com/gorilla/websocket"
 )
 
-func TestNewGorillaDialerWiresNetDialTLS(t *testing.T) {
+func TestManagerDialsThroughConfiguredProxy(t *testing.T) {
 	t.Parallel()
-	called := make(chan struct{}, 1)
-	stub := func(ctx context.Context, network, addr string) (net.Conn, error) {
-		select {
-		case called <- struct{}{}:
-		default:
-		}
-		return nil, context.Canceled
+
+	proxy, requests := newRefusingProxy(t)
+	requireDialThroughProxy(t, proxy.String(), requests)
+}
+
+func TestManagerWithoutProxyInheritsDefaultDialer(t *testing.T) {
+	// 不并行运行，避免替换默认 Dialer 影响其他测试
+	original := websocket.DefaultDialer
+	t.Cleanup(func() { websocket.DefaultDialer = original })
+	proxy, requests := newRefusingProxy(t)
+	inherited := *original
+	inherited.Proxy = http.ProxyURL(proxy)
+	websocket.DefaultDialer = &inherited
+
+	for _, raw := range []string{"", " \t\n"} {
+		requireDialThroughProxy(t, raw, requests)
 	}
-	d, err := newGorillaDialer("", stub)
+}
+
+func newRefusingProxy(t *testing.T) (*url.URL, <-chan string) {
+	t.Helper()
+	requests := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.Method + " " + r.Host
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	t.Cleanup(server.Close)
+	address, err := url.Parse(server.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 触发一次拨号, gorilla 应经由 NetDialTLSContext
-	_, _, _ = d.DialContext(context.Background(), "wss://pubsub-edge.twitch.tv/v1", nil)
+	return address, requests
+}
+
+func requireDialThroughProxy(t *testing.T, proxyURL string, requests <-chan string) {
+	t.Helper()
+	manager := newTestManager(t, Options{Auth: &stubAuthState{}, ProxyURL: proxyURL})
+	if _, _, err := manager.dialer.DialContext(t.Context(), "wss://pubsub.invalid/v1", nil); err == nil {
+		t.Fatal("代理拒绝连接时拨号应失败")
+	}
 	select {
-	case <-called:
+	case got := <-requests:
+		if got != "CONNECT pubsub.invalid:443" {
+			t.Fatalf("代理收到的请求不符: %q", got)
+		}
 	default:
-		t.Fatal("NetDialTLSContext 未被 gorilla 使用")
-	}
-}
-
-func TestNewGorillaDialerNilNetDialTLSStillWorks(t *testing.T) {
-	t.Parallel()
-	if _, err := newGorillaDialer("", nil); err != nil {
-		t.Fatalf("nil netDialTLS 应可构造: %v", err)
-	}
-}
-
-func TestNetDialTLSDisablesProxy(t *testing.T) {
-	t.Parallel()
-	stub := func(ctx context.Context, network, addr string) (net.Conn, error) {
-		return nil, context.Canceled
-	}
-	d, err := newGorillaDialer("http://127.0.0.1:9", stub)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gd, ok := d.(*gorillaDialer)
-	if !ok {
-		t.Fatalf("类型不符: %T", d)
-	}
-	if gd.dialer.NetDialTLSContext == nil {
-		t.Fatal("NetDialTLSContext 未装配")
-	}
-	if gd.dialer.Proxy != nil {
-		t.Fatal("注入 TLS dialer 时必须清除 Proxy, 否则代理会绕过它")
-	}
-}
-
-func TestProxyPreservedWithoutNetDialTLS(t *testing.T) {
-	t.Parallel()
-	d, err := newGorillaDialer("http://127.0.0.1:9", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gd, ok := d.(*gorillaDialer)
-	if !ok {
-		t.Fatalf("类型不符: %T", d)
-	}
-	if gd.dialer.Proxy == nil {
-		t.Fatal("未注入 TLS dialer 时应保留 Proxy")
+		t.Fatalf("代理配置 %q 下拨号没有经过代理", proxyURL)
 	}
 }

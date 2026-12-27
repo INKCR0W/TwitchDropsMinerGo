@@ -71,10 +71,9 @@ func runSessionImport(layout runtime.Layout, settings config.Settings, logger *s
 }
 
 func newSessionAuthState(layout runtime.Layout, settings config.Settings, logger *slog.Logger) (*auth.State, *httpclient.Client, error) {
-	dialer := newMainlandDialer(settings, logger)
 	client, err := httpclient.New(httpclient.Options{
 		Logger: logger, Settings: settings, CookiesPath: layout.CookiesFile,
-		ClientInfo: httpclient.AndroidAppClient, DialTLSContext: mainlandDialerTLS(dialer),
+		ClientInfo: httpclient.AndroidAppClient,
 	})
 	if err != nil {
 		return nil, nil, err

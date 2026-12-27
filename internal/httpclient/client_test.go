@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -367,23 +366,6 @@ func TestNewRejectsInvalidProxyBeforeCookieIO(t *testing.T) {
 		var urlErr *url.Error
 		if errors.As(err, &urlErr) || errors.Unwrap(err) != nil {
 			t.Fatal("New retained unsafe parse cause")
-		}
-	}
-}
-
-func TestNewIgnoresInvalidProxyWithDialTLSContext(t *testing.T) {
-	t.Parallel()
-	for _, raw := range []string{"socks4://proxy.example", "http://proxy-user:proxy-secret%zz@proxy.example"} {
-		client, err := New(Options{
-			Settings:       config.Settings{Proxy: raw},
-			DialTLSContext: func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("stub") },
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		transport := client.httpClient.Transport.(*http.Transport)
-		if transport.Proxy != nil || transport.DialTLSContext == nil {
-			t.Fatal("custom TLS dialer must disable proxy")
 		}
 	}
 }

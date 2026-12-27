@@ -48,8 +48,6 @@ type Options struct {
 	Clock       func() time.Time
 	Sleep       func(context.Context, time.Duration) error
 	MaxAttempts int
-	// DialTLSContext 非空时接管所有 TLS 拨号(大陆模式), 并使 Proxy 失效
-	DialTLSContext func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 type Client struct {
@@ -111,13 +109,9 @@ func New(options Options) (*Client, error) {
 	connectTimeout := time.Duration(5*quality) * time.Second
 	requestTimeout := time.Duration(10*quality) * time.Second
 
-	var proxyURL *url.URL
-	if options.DialTLSContext == nil {
-		var err error
-		proxyURL, err = config.ParseProxyURL(options.Settings.Proxy)
-		if err != nil {
-			return nil, err
-		}
+	proxyURL, err := config.ParseProxyURL(options.Settings.Proxy)
+	if err != nil {
+		return nil, err
 	}
 
 	jar, err := NewPersistentJar(options.CookiesPath, logger)
@@ -134,10 +128,7 @@ func New(options Options) (*Client, error) {
 	transport.MaxIdleConnsPerHost = 50
 	transport.MaxConnsPerHost = 50
 
-	if options.DialTLSContext != nil {
-		transport.DialTLSContext = options.DialTLSContext
-		transport.Proxy = nil // 显式清除 Clone 继承的 ProxyFromEnvironment, 否则系统代理会绕过 DialTLSContext
-	} else if proxyURL != nil {
+	if proxyURL != nil {
 		transport.Proxy = http.ProxyURL(proxyURL)
 	}
 

@@ -3,7 +3,6 @@ package pubsub
 import (
 	"context"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -20,12 +19,9 @@ type gorillaConnection struct {
 	conn *websocket.Conn
 }
 
-func newGorillaDialer(proxyURL string, netDialTLS func(context.Context, string, string) (net.Conn, error)) (Dialer, error) {
+func newGorillaDialer(proxyURL string) (Dialer, error) {
 	dialer := *websocket.DefaultDialer
-	if netDialTLS != nil {
-		dialer.NetDialTLSContext = netDialTLS
-		dialer.Proxy = nil // 清除 DefaultDialer 继承的 ProxyFromEnvironment, 否则系统代理会绕过注入的 TLS dialer
-	} else if strings.TrimSpace(proxyURL) != "" {
+	if strings.TrimSpace(proxyURL) != "" {
 		parsedURL, err := url.Parse(proxyURL)
 		if err != nil {
 			return nil, fmt.Errorf("解析 PubSub 代理地址失败: %w", err)

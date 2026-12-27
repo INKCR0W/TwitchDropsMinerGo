@@ -36,10 +36,6 @@ type LoggingSettings struct {
 	MaxBackups   int    `json:"max_backups"`
 }
 
-type MainlandSettings struct {
-	Enabled bool `json:"enabled"`
-}
-
 type Store interface {
 	Load() (Settings, error)
 	Save(Settings) error
@@ -57,10 +53,9 @@ type Settings struct {
 	EnableBadgesEmotes bool         `json:"enable_badges_emotes"`
 	PriorityMode       PriorityMode `json:"priority_mode"`
 
-	SmartPrioritySafetyMinutes int              `json:"smart_priority_safety_minutes"`
-	WatchStallMinutes          int              `json:"watch_stall_minutes"`
-	Log                        LoggingSettings  `json:"log"`
-	Mainland                   MainlandSettings `json:"mainland"`
+	SmartPrioritySafetyMinutes int             `json:"smart_priority_safety_minutes"`
+	WatchStallMinutes          int             `json:"watch_stall_minutes"`
+	Log                        LoggingSettings `json:"log"`
 }
 
 func DefaultSettings() Settings {
@@ -108,12 +103,7 @@ func (s Settings) IsZero() bool {
 		s.PriorityMode == "" &&
 		s.SmartPrioritySafetyMinutes == 0 &&
 		s.WatchStallMinutes == 0 &&
-		s.Log == (LoggingSettings{}) &&
-		s.Mainland == (MainlandSettings{})
-}
-
-func (s Settings) MainlandEnabled() bool {
-	return s.Mainland.Enabled
+		s.Log == (LoggingSettings{})
 }
 
 func (f *FileStore) Load() (Settings, error) {
