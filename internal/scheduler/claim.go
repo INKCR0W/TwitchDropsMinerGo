@@ -7,68 +7,74 @@ import (
 	"strings"
 	"time"
 
+	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/gql"
 )
 
-func (s *Scheduler) claimReadyDrops(ctx context.Context, candidates []claimCandidate) claimSweepResult {
-	result := claimSweepResult{Total: len(candidates)}
-	for _, candidate := range candidates {
+func (s *Scheduler) claimReadyDrops(ctx context.Context, drops []*domain.TimedDrop) claimSweepResult {
+	result := claimSweepResult{Total: len(drops)}
+	for _, drop := range drops {
 		if err := ctx.Err(); err != nil {
 			result.TimedOut = true
 			return result
 		}
 
-		ok, err := s.claimDropRequest(ctx, candidate.ClaimID)
+		claimed, err := s.claimDrop(ctx, drop)
 		if err != nil {
 			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 				result.TimedOut = true
 				return result
 			}
 			result.Failed++
-			s.logger.Warn("认领掉宝失败", "campaign_id", candidate.CampaignID, "drop_id", candidate.DropID, "error", err)
+			s.logger.Warn("认领掉宝失败", "campaign_id", drop.Campaign.ID, "drop_id", drop.ID, "error", err)
 			continue
 		}
-		if ok {
+		if claimed {
 			result.Claimed++
-			s.markDropClaimed(candidate.DropID)
-			s.logger.Info("认领掉宝成功", "campaign_id", candidate.CampaignID, "drop_id", candidate.DropID)
+		} else {
+			result.Failed++
 		}
 	}
 
 	return result
 }
 
-func (s *Scheduler) claimDropRequest(ctx context.Context, claimID string) (bool, error) {
-	claimID = strings.TrimSpace(claimID)
-	if claimID == "" {
-		return false, nil
+// claimDrop 接收快照副本中的掉宝，结果按 ID 写回当前快照
+func (s *Scheduler) claimDrop(ctx context.Context, drop *domain.TimedDrop) (bool, error) {
+	outcome, err := s.requestDropClaim(ctx, drop.ClaimID)
+	if err != nil {
+		return false, err
 	}
 
+	repeated := s.recordClaimOutcome(drop, outcome)
+	s.logClaimOutcome(ctx, drop, outcome, repeated)
+	return outcome.verdict == claimGranted, nil
+}
+
+func (s *Scheduler) requestDropClaim(ctx context.Context, claimID string) (claimOutcome, error) {
 	operation, err := gql.MustLookup(gql.OperationClaimDrop).WithVariables(map[string]any{
 		"input": map[string]any{
 			"dropInstanceID": claimID,
 		},
 	})
 	if err != nil {
-		return false, fmt.Errorf("构造 ClaimDrop 请求失败: %w", err)
+		return claimOutcome{}, fmt.Errorf("构造 ClaimDrop 请求失败: %w", err)
 	}
 
 	response, err := s.gqlClient.Do(ctx, operation)
 	if err != nil {
-		return false, err
+		return claimOutcome{}, err
 	}
 
 	data, err := asMap(response.Data, "data")
 	if err != nil {
-		return false, err
+		return claimOutcome{}, err
 	}
-	claimData := optionalMap(data["claimDropRewards"])
-	switch stringValue(claimData, "status") {
-	case "ELIGIBLE_FOR_ALL", "DROP_INSTANCE_ALREADY_CLAIMED":
-		return true, nil
-	default:
-		return false, nil
+	rewards := optionalMap(data["claimDropRewards"])
+	if rewards == nil && len(response.Errors) > 0 {
+		return claimOutcome{}, fmt.Errorf("ClaimDrop 返回错误: %s", response.Errors[0].Message)
 	}
+	return parseClaimOutcome(rewards), nil
 }
 
 func (s *Scheduler) processDropClaim(ctx context.Context, message dropEventMessage) error {
@@ -78,18 +84,19 @@ func (s *Scheduler) processDropClaim(ctx context.Context, message dropEventMessa
 		return nil
 	}
 
-	campaignID, effectiveClaimID, ok := s.updateDropClaim(dropID, claimID)
-	if !ok {
+	drop, err := s.updateDropClaim(dropID, claimID)
+	if err != nil {
+		return err
+	}
+	if drop == nil {
 		s.logger.Warn("收到未知掉宝的认领事件", "drop_id", dropID, "claim_id", claimID)
 		return nil
 	}
 
-	claimed, err := s.claimDropRequest(ctx, effectiveClaimID)
-	if err != nil {
-		return fmt.Errorf("认领 websocket 掉宝失败: %w", err)
-	}
-	if claimed {
-		s.markDropClaimed(dropID)
+	if drop.ClaimID != "" {
+		if _, err := s.claimDrop(ctx, drop); err != nil {
+			return fmt.Errorf("认领 websocket 掉宝失败: %w", err)
+		}
 	}
 
 	watchingChannel := s.currentWatchingChannel()
@@ -111,7 +118,7 @@ func (s *Scheduler) processDropClaim(ctx context.Context, message dropEventMessa
 		}
 	}
 
-	if s.campaignCanEarn(campaignID, watchingChannel) {
+	if s.campaignCanEarn(drop.Campaign.ID, watchingChannel) {
 		s.restartWatching()
 		return nil
 	}
@@ -136,53 +143,38 @@ func (s *Scheduler) deleteNotification(ctx context.Context, notificationID strin
 	return nil
 }
 
-func (s *Scheduler) readyDrops(now time.Time) []claimCandidate {
+func (s *Scheduler) readyDrops(now time.Time) []*domain.TimedDrop {
 	snapshot := s.snapshotCopy()
-	ready := make([]claimCandidate, 0)
+	ready := make([]*domain.TimedDrop, 0)
 	for _, campaign := range snapshot.Inventory {
 		if campaign == nil || campaign.UpcomingAt(now) {
 			continue
 		}
 		for _, drop := range campaign.Drops() {
-			if !drop.CanClaim(now) {
-				continue
+			if drop.CanClaim(now) {
+				ready = append(ready, drop)
 			}
-			ready = append(ready, claimCandidate{
-				CampaignID: campaign.ID,
-				DropID:     drop.ID,
-				ClaimID:    drop.ClaimID,
-			})
 		}
 	}
 	return ready
 }
 
-func (s *Scheduler) updateDropClaim(dropID string, claimID string) (string, string, bool) {
+// updateDropClaim 写入新的认领 ID 并返回掉宝的副本，掉宝未知时返回 nil
+func (s *Scheduler) updateDropClaim(dropID string, claimID string) (*domain.TimedDrop, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	drop := s.snapshot.Drops[dropID]
 	if drop == nil {
-		return "", "", false
+		return nil, nil
 	}
 	if claimID != "" {
 		drop.UpdateClaim(claimID)
 	}
 
-	campaignID := ""
-	if drop.Campaign != nil {
-		campaignID = drop.Campaign.ID
+	campaign, err := cloneCampaign(drop.Campaign)
+	if err != nil {
+		return nil, fmt.Errorf("复制掉宝 %s 失败: %w", dropID, err)
 	}
-	return campaignID, drop.ClaimID, true
-}
-
-func (s *Scheduler) markDropClaimed(dropID string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	drop := s.snapshot.Drops[dropID]
-	if drop == nil {
-		return false
-	}
-	return drop.MarkClaimed()
+	return campaign.Drop(dropID), nil
 }

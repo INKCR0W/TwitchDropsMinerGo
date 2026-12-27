@@ -165,6 +165,7 @@ type Scheduler struct {
 	lastProgressPollAt       time.Time
 	lastAdvanceAt            time.Time
 	stalledChannels          map[int64]time.Time
+	unclaimedOutcomes        map[string]claimOutcome
 	announcedProgressDropIDs map[string]struct{}
 	lastRuntimeError         error
 	runtimeErrorSince        time.Time
@@ -200,12 +201,6 @@ type notificationEventData struct {
 type notificationPayload struct {
 	ID   string `json:"id"`
 	Type string `json:"type"`
-}
-
-type claimCandidate struct {
-	CampaignID string
-	DropID     string
-	ClaimID    string
 }
 
 type claimSweepResult struct {

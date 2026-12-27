@@ -167,7 +167,7 @@ func smartNextDropMinutes(campaign *domain.DropsCampaign, now time.Time, enableB
 func isSmartTargetDrop(drop *domain.TimedDrop) bool {
 	return drop != nil &&
 		!drop.IsClaimed &&
-		drop.RequiredMinutes > 0 &&
+		drop.RemainingMinutes() > 0 &&
 		len(drop.Benefits) > 0
 }
 
@@ -201,9 +201,6 @@ func campaignCertainlyUnfinishable(campaign *domain.DropsCampaign, now time.Time
 		// Weigh only the drop's own minutes against its own window; precondition
 		// minutes belong to their (earlier) windows, not this drop's budget.
 		remainingMinutes := drop.RemainingMinutes()
-		if remainingMinutes <= 0 {
-			return false
-		}
 
 		earliestEarnAt := now
 		if drop.StartsAt.After(earliestEarnAt) {

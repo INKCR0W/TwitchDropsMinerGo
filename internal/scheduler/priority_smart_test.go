@@ -64,6 +64,40 @@ func TestComputeWantedGamesSmartBalanceFiltersCertainlyUnfinishableCampaigns(t *
 	}
 }
 
+func TestComputeWantedGamesSmartBalanceIgnoresFullyWatchedDropWhenJudgingFinishable(t *testing.T) {
+	t.Parallel()
+
+	now := testTime()
+	gameTooLate := domain.Game{ID: 23, Name: "Too Late"}
+	gamePossible := domain.Game{ID: 24, Name: "Possible"}
+
+	tooLate := campaignSpecWithDrop("campaign-too-late", gameTooLate, now.Add(-time.Hour), now.Add(20*time.Minute), nil, domain.TimedDropSpec{
+		ID:                 "watched",
+		RequiredMinutes:    30,
+		RealCurrentMinutes: 30,
+		ClaimID:            "instance-watched",
+	})
+	unwatched := tooLate.Drops[0]
+	unwatched.ID = "unwatched"
+	unwatched.RequiredMinutes = 120
+	unwatched.ClaimID = ""
+	tooLate.Drops = append(tooLate.Drops, unwatched)
+
+	scheduler := newTestScheduler(t, testSchedulerOptions{
+		settings: config.Settings{PriorityMode: config.SmartBalance},
+	})
+	scheduler.snapshot = snapshotFromCampaigns(
+		mustCampaign(t, tooLate),
+		mustCampaign(t, campaignSpec(now, "campaign-possible", gamePossible, now.Add(-time.Hour), now.Add(12*time.Hour), nil)),
+	)
+
+	got := scheduler.computeWantedGames(now)
+	want := []domain.Game{gamePossible}
+	if !slices.Equal(got, want) {
+		t.Fatalf("看满但未领到的掉宝不应让来不及完成的活动留在规划里:\n got=%#v\nwant=%#v", got, want)
+	}
+}
+
 func TestComputeWantedGamesSmartBalancePrefersActiveCampaignOverUpcoming(t *testing.T) {
 	t.Parallel()
 
