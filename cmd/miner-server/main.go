@@ -96,6 +96,7 @@ func run(args []string) int {
 	}()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	syncSettingsFile(logger, layout.SettingsFile, settings)
 	if options.Login {
 		return runBrowserLogin(ctx, layout, settings, logger, os.Stdin, os.Stdout)
 	}
@@ -103,7 +104,6 @@ func run(args []string) int {
 		return runSessionImport(ctx, layout, settings, logger, options.ImportSession, os.Stdin, os.Stdout)
 	}
 
-	syncSettingsFile(logger, layout.SettingsFile, settings)
 	clearPendingLogin(logger, layout.PendingLoginFile)()
 
 	stateStore := storage.NewJSONFile(layout.StateFile, app.DefaultRuntimeState())
@@ -144,9 +144,8 @@ func run(args []string) int {
 		return failRun(application, logger, "初始化认证状态失败", err)
 	}
 	authState := &portableAuthState{State: baseAuthState, sessionFile: layout.SessionFile, logger: logger}
-	if err := ensureStartupLogin(ctx, term.IsTerminal(int(os.Stdin.Fd())), authState.Validate, func(ctx context.Context) error {
-		return interactiveLogin(ctx, os.Stdin, os.Stdout, baseAuthState)
-	}, logger); err != nil {
+	login := browserLogin{state: baseAuthState, layout: layout, logger: logger, input: os.Stdin, output: os.Stdout}
+	if err := ensureStartupLogin(ctx, term.IsTerminal(int(os.Stdin.Fd())), authState.Validate, login.run, logger); err != nil {
 		return failStartup(ctx, application, logger, "启动前登录失败", err)
 	}
 

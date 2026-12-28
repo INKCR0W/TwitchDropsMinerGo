@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"time"
 
 	"twitchdropsminergo/internal/auth"
@@ -23,7 +22,10 @@ func runSessionImport(ctx context.Context, layout runtime.Layout, settings confi
 		logger.Error(message, "error", err)
 		return 1
 	}
-	input := stdin
+	read := func() (sessionFile, error) {
+		session, err := auth.ReadSession(stdin)
+		return sessionFile{Session: session}, err
+	}
 	if path != "-" {
 		lockCtx, cancelLock := context.WithTimeout(ctx, time.Minute)
 		defer cancelLock()
@@ -36,18 +38,9 @@ func runSessionImport(ctx context.Context, layout runtime.Layout, settings confi
 				logger.Warn("释放会话文件锁失败", "error", err)
 			}
 		}()
-		file, err := os.Open(path)
-		if err != nil {
-			return fail("打开会话文件失败", err)
-		}
-		defer func() {
-			if err := file.Close(); err != nil {
-				logger.Warn("关闭会话文件失败", "error", err)
-			}
-		}()
-		input = file
+		read = func() (sessionFile, error) { return readSessionFile(path) }
 	}
-	session, err := awaitInput(ctx, func() (auth.Session, error) { return auth.ReadSession(input) })
+	file, err := awaitInput(ctx, read)
 	if err != nil {
 		return fail("读取会话失败", err)
 	}
@@ -62,9 +55,10 @@ func runSessionImport(ctx context.Context, layout runtime.Layout, settings confi
 	}()
 	validateCtx, cancelValidate := context.WithTimeout(ctx, time.Minute)
 	defer cancelValidate()
-	if err := state.ImportSession(validateCtx, session); err != nil {
+	if err := state.ImportSession(validateCtx, file.Session); err != nil {
 		return fail("导入会话失败", err)
 	}
+	settleDefaultSession(logger, layout.SessionFile, file.info)
 	if _, err := fmt.Fprintf(stdout, "Android 会话已导入，user_id=%d\n", state.Snapshot().UserID); err != nil {
 		return fail("输出会话导入结果失败", err)
 	}

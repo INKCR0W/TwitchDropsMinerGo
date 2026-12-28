@@ -63,6 +63,30 @@ func TestRunNormalizesSettingsAndKeepsUserBackup(t *testing.T) {
 	}
 }
 
+func TestRunCreatesSettingsForLoginAndImport(t *testing.T) {
+	refuseTwitchConnections(t)
+	for _, mode := range []string{"-login", "-import-session"} {
+		t.Run(mode, func(t *testing.T) {
+			directory := t.TempDir()
+			args := []string{"-runtime-dir", directory, mode}
+			if mode == "-import-session" {
+				// 会话内容无效，在联网前结束
+				session := filepath.Join(directory, "session.json")
+				if err := os.WriteFile(session, []byte("{}"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				args = append(args, session)
+			}
+			if code := run(args); code != 1 {
+				t.Errorf("应以失败退出, got=%d", code)
+			}
+			if got, err := os.ReadFile(filepath.Join(directory, "settings.json")); err != nil || !strings.Contains(string(got), `"proxy"`) {
+				t.Errorf("用户应有地方填写代理, got=%q err=%v", got, err)
+			}
+		})
+	}
+}
+
 func TestSyncSettingsFileMentionsBackupOnlyWhenCreating(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

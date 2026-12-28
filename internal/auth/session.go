@@ -129,7 +129,7 @@ func (s *State) ImportSession(ctx context.Context, session Session) error {
 		return err
 	}
 	if status != http.StatusOK {
-		return fmt.Errorf("导入会话校验失败: HTTP %d", status)
+		return fmt.Errorf("登录没有被 Twitch 接受: HTTP %d", status)
 	}
 	userID, err := validatedUserID(validated, s.clientInfo.ClientID)
 	if err != nil {

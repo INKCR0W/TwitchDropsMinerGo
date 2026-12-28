@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"twitchdropsminergo/internal/config"
 	"twitchdropsminergo/internal/httpclient"
+	"twitchdropsminergo/internal/storage/storagetest"
 )
 
 func sessionTestState(t *testing.T, status int, returnedClient, userID string) (*State, string) {
@@ -79,6 +81,9 @@ func TestImportSessionValidatesBeforeReplacingCookies(t *testing.T) {
 			if (err == nil) != test.valid {
 				t.Fatalf("import result: %v", err)
 			}
+			if errors.Is(err, ErrValidateUnavailable) != (test.status == http.StatusServiceUnavailable) {
+				t.Fatalf("only a temporary failure is worth retrying: %v", err)
+			}
 			if err != nil && strings.Contains(err.Error(), session.AccessToken) {
 				t.Fatal("error exposed access token")
 			}
@@ -101,6 +106,59 @@ func TestImportSessionValidatesBeforeReplacingCookies(t *testing.T) {
 				if string(before) != string(after) || state.cookieValue("auth-token") != "original-token" {
 					t.Fatal("failed import changed original cookie")
 				}
+			}
+		})
+	}
+}
+
+func TestImportSessionRestoresCookiesWhenSavingFails(t *testing.T) {
+	for name, previous := range map[string]map[string]string{
+		"existing login": {"auth-token": "original-token", "persistent": "7"},
+		"no login":       {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			state, path := sessionTestState(t, http.StatusOK, httpclient.AndroidAppClient.ClientID, "42")
+			state.updatePersistentCookies(previous["auth-token"], previous["persistent"])
+			if err := state.httpClient.CookieJar().Save(); err != nil {
+				t.Fatal(err)
+			}
+			unblock := storagetest.BlockSaves(t, path)
+			err := state.ImportSession(t.Context(), Session{Version: SessionVersion, ClientID: state.clientInfo.ClientID, AccessToken: "new-token"})
+			if !errors.Is(err, ErrLoginNotSaved) || strings.Contains(err.Error(), "new-token") {
+				t.Fatalf("a save failure should be reported without credentials: %v", err)
+			}
+			unblock()
+			if err := state.httpClient.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := httpclient.NewPersistentJar(path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			saved := map[string]string{}
+			for _, cookie := range reopened.Cookies(state.clientURL) {
+				saved[cookie.Name] = cookie.Value
+			}
+			if !maps.Equal(saved, previous) {
+				t.Fatalf("a login reported as not saved must not appear later: %v", saved)
+			}
+		})
+	}
+}
+
+func TestCheckReachableAcceptsAnyConclusiveReply(t *testing.T) {
+	for _, test := range []struct {
+		status    int
+		reachable bool
+	}{
+		{http.StatusUnauthorized, true},
+		{http.StatusTooManyRequests, false},
+	} {
+		t.Run(http.StatusText(test.status), func(t *testing.T) {
+			state, _ := sessionTestState(t, test.status, "", "")
+			err := state.CheckReachable(t.Context())
+			if (err == nil) != test.reachable || errors.Is(err, ErrValidateUnavailable) == test.reachable {
+				t.Fatalf("unexpected result: %v", err)
 			}
 		})
 	}

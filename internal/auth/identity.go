@@ -3,7 +3,17 @@ package auth
 import (
 	"context"
 	"fmt"
+	"strconv"
 )
+
+// SavedUserID 返回 Cookie 中保存的账号，登录失效后仍保留，没有保存过时返回 0
+func (s *State) SavedUserID() int64 {
+	userID, err := strconv.ParseInt(s.cookieValue("persistent"), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return userID
+}
 
 // BindUser 将已验证账号绑定到本次服务生命周期，后续认证只允许同账号续期
 func (s *State) BindUser(ctx context.Context) (int64, error) {

@@ -23,59 +23,115 @@ import (
 const maxManualCallbackBytes = 8 * 1024
 
 func runBrowserLogin(ctx context.Context, layout runtime.Layout, settings config.Settings, logger *slog.Logger, input io.Reader, output io.Writer) int {
-	importer := loginSessionImport(func(ctx context.Context, session auth.Session) error {
-		state, client, err := newSessionAuthState(layout, settings, logger)
-		if err != nil {
-			return fmt.Errorf("初始化登录客户端失败: %w", err)
+	state, client, err := newSessionAuthState(layout, settings, logger)
+	if err != nil {
+		logger.Error("初始化登录客户端失败", "error", err)
+		return 1
+	}
+	defer func() {
+		if err := client.Close(); err != nil {
+			logger.Warn("关闭登录客户端失败", "error", err)
 		}
-		defer func() {
-			if err := client.Close(); err != nil {
-				logger.Warn("关闭登录客户端失败", "error", err)
-			}
-		}()
-		return state.ImportSession(ctx, session)
-	})
-	if err := interactiveLogin(ctx, input, output, importer); err != nil {
-		logger.Error("浏览器登录失败", "error", err)
+	}()
+	login := browserLogin{state: state, layout: layout, logger: logger, input: input, output: output}
+	if err := login.run(ctx); err != nil {
+		message := "浏览器登录失败"
+		if ctx.Err() != nil {
+			message = "登录已中断，没有保存"
+		}
+		logger.Error(message, "error", err)
 		return 1
 	}
 	return 0
 }
 
-type loginSessionImport func(context.Context, auth.Session) error
-
-func (operation loginSessionImport) ImportSession(ctx context.Context, session auth.Session) error {
-	return operation(ctx, session)
+// browserLogin 引导用户在浏览器登录并保存结果，-login 和终端启动共用
+type browserLogin struct {
+	state  *auth.State
+	layout runtime.Layout
+	logger *slog.Logger
+	input  io.Reader
+	output io.Writer
 }
 
-func interactiveLogin(ctx context.Context, input io.Reader, output io.Writer, importer sessionImporter) error {
-	loginCtx, cancelLogin := context.WithTimeout(ctx, 10*time.Minute)
-	defer cancelLogin()
-	token, err := browserlogin.Login(loginCtx, func(ctx context.Context, address string) (string, error) {
-		if _, err := fmt.Fprintf(output, "在平时使用的浏览器中打开下面的地址，完成 Twitch 登录和二步验证：\n%s\n\n登录完成后，复制地址栏的完整地址，粘贴到这里并按回车（输入不会显示）：\n", address); err != nil {
-			return "", errors.New("输出授权提示失败")
-		}
-		callback, err := readManualCallback(ctx, input)
-		if _, outputErr := fmt.Fprintln(output); outputErr != nil {
-			return "", errors.Join(err, errors.New("输出授权输入提示失败"))
-		}
-		return callback, err
-	})
+func (l browserLogin) run(ctx context.Context) error {
+	if err := l.checkConnection(ctx); err != nil {
+		return err
+	}
+	token, err := l.authorize(ctx)
 	if err != nil {
 		return err
 	}
-	// 浏览器等待不占用网络校验时间，校验成功后直接保存到本运行目录的 Cookie
-	validateCtx, cancelValidate := context.WithTimeout(ctx, time.Minute)
-	defer cancelValidate()
-	if err := importer.ImportSession(validateCtx, auth.Session{
+	if err := l.save(ctx, auth.Session{
 		Version: auth.SessionVersion, ClientID: httpclient.AndroidAppClient.ClientID, AccessToken: token,
 	}); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintln(output, "登录成功，Cookie 已保存"); err != nil {
+	if _, err := fmt.Fprintln(l.output, "登录成功，Cookie 已保存"); err != nil {
 		return errors.New("输出登录结果失败")
 	}
+	settleDefaultSession(l.logger, l.layout.SessionFile, nil)
 	return nil
+}
+
+// checkConnection 在用户登录之前确认能连上 Twitch，避免登录完才发现结果用不了
+func (l browserLogin) checkConnection(ctx context.Context) error {
+	if _, err := fmt.Fprintln(l.output, "正在检查与 Twitch 的连接"); err != nil {
+		return errors.New("输出连接提示失败")
+	}
+	err := l.state.CheckReachable(ctx)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		return fmt.Errorf("连不上 Twitch，请检查网络；需要代理时确认 %s 的 proxy 字段已正确填写，然后重新运行: %w", l.layout.SettingsFile, err)
+	}
+	return nil
+}
+
+func (l browserLogin) authorize(ctx context.Context) (string, error) {
+	loginCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	return browserlogin.Login(loginCtx, func(ctx context.Context, address string) (string, error) {
+		if _, err := fmt.Fprintf(l.output, "在平时使用的浏览器中打开下面的地址，完成 Twitch 登录和二步验证：\n%s\n\n登录完成后，复制地址栏的完整地址，粘贴到这里并按回车（输入不会显示）：\n", address); err != nil {
+			return "", errors.New("输出授权提示失败")
+		}
+		callback, err := readManualCallback(ctx, l.input)
+		if _, outputErr := fmt.Fprintln(l.output); outputErr != nil {
+			return "", errors.Join(err, errors.New("输出授权输入提示失败"))
+		}
+		return callback, err
+	})
+}
+
+// save 校验并保存登录结果，暂时连不上或写不进磁盘时用同一登录重试，不让用户重新登录
+func (l browserLogin) save(ctx context.Context, session auth.Session) error {
+	const (
+		retryDelay = 10 * time.Second
+		retryLimit = 10 * time.Minute
+	)
+	deadline := time.Now().Add(retryLimit)
+	for {
+		err := l.state.ImportSession(ctx, session)
+		if !errors.Is(err, auth.ErrValidateUnavailable) && !errors.Is(err, auth.ErrLoginNotSaved) {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return fmt.Errorf("登录一直没能保存，请解决问题后重新登录: %w", err)
+		}
+		if _, outputErr := fmt.Fprintf(l.output, "登录已完成，但暂时没能保存，还会重试 %s，按 Ctrl+C 可以放弃: %v\n", remaining.Round(time.Second), err); outputErr != nil {
+			return errors.New("输出重试提示失败")
+		}
+		select {
+		case <-time.After(retryDelay):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
 
 func ensureStartupLogin(ctx context.Context, canInteract bool, validate func(context.Context) error, login func(context.Context) error, logger *slog.Logger) error {
@@ -94,6 +150,10 @@ func ensureStartupLogin(ctx context.Context, canInteract bool, validate func(con
 	if !errors.Is(err, auth.ErrLoginRequired) {
 		logger.Warn("启动时暂未完成认证校验，将继续重试", "error", err)
 		return nil
+	}
+	var fileErr *sessionFileError
+	if errors.As(err, &fileErr) {
+		logger.Warn("不能用会话文件登录，需要在浏览器登录", "error", fileErr)
 	}
 	return login(ctx)
 }

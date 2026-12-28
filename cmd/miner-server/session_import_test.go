@@ -44,6 +44,57 @@ func TestSessionImportRejectsMalformedInputWithoutChangingCookies(t *testing.T) 
 	}
 }
 
+func TestSessionImportSettlesDefaultSessionFile(t *testing.T) {
+	const content = `{"version":1,"client_id":"kd1unb4b3q4t58fwlpcbzcbnm76a8fp","access_token":"new-token"}`
+	for _, test := range []struct {
+		name        string
+		path        func(runtime.Layout) string
+		status      int
+		keepsFile   bool
+		mentionsUse bool
+	}{
+		{"默认位置", func(l runtime.Layout) string { return l.SessionFile }, http.StatusOK, false, false},
+		{"默认位置的另一种写法", func(l runtime.Layout) string { return l.StateDir + "/../state/" + runtime.SessionFileName }, http.StatusOK, false, false},
+		{"默认位置但登录被拒绝", func(l runtime.Layout) string { return l.SessionFile }, http.StatusUnauthorized, true, false},
+		{"其他文件", func(l runtime.Layout) string { return filepath.Join(l.RootDir, "other.json") }, http.StatusOK, true, true},
+		{"标准输入", func(runtime.Layout) string { return "-" }, http.StatusOK, true, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			serveTwitch(t, validateEndpoint(t, func(string) int { return test.status }))
+			layout := newLayout(t)
+			path := test.path(layout)
+			for _, file := range []string{layout.SessionFile, path} {
+				if file == "-" {
+					continue
+				}
+				if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			var output, logs bytes.Buffer
+			code := runSessionImport(t.Context(), layout, config.DefaultSettings(), slog.New(slog.NewTextHandler(&logs, nil)), path, strings.NewReader(content), &output)
+			if (code == 0) != (test.status == http.StatusOK) {
+				t.Fatalf("导入结果不符: code=%d logs=%s", code, logs.String())
+			}
+			if _, err := os.Stat(layout.SessionFile); (err == nil) != test.keepsFile {
+				t.Fatalf("默认位置的会话文件处理不符: %v", err)
+			}
+			if path != "-" && test.mentionsUse {
+				if _, err := os.Stat(path); err != nil {
+					t.Fatalf("其他位置的文件应保留: %v", err)
+				}
+			}
+			if mentionsPath(logs.String(), layout.SessionFile) != test.mentionsUse {
+				t.Fatalf("只应在默认位置还留着会话文件时提示: %s", logs.String())
+			}
+			if strings.Contains(output.String()+logs.String(), "new-token") {
+				t.Fatal("输出或日志包含凭据")
+			}
+		})
+	}
+}
+
 func TestSessionImportStopsWhenInterrupted(t *testing.T) {
 	t.Run("waiting for file lock", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), runtime.SessionFileName)

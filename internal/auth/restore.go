@@ -12,8 +12,14 @@ import (
 	"twitchdropsminergo/internal/httpclient"
 )
 
-// errValidateUnavailable 表示校验端点暂时没有给出结论，不说明登录是否有效
-var errValidateUnavailable = errors.New("请求 token validate 失败")
+// ErrValidateUnavailable 表示校验端点暂时没有给出结论，不说明登录是否有效
+var ErrValidateUnavailable = errors.New("请求 token validate 失败")
+
+// ErrLoginNotSaved 表示登录有效但没能写进磁盘，原来的登录保持不变，可以用同一登录重试
+var ErrLoginNotSaved = errors.New("保存认证 Cookie 失败")
+
+// reachabilityMaxAttempts 容忍一次偶发失败，又能让用户很快看到结果
+const reachabilityMaxAttempts = 2
 
 type validateResponse struct {
 	ClientID string `json:"client_id"`
@@ -50,7 +56,7 @@ func (s *State) ensureAuthenticated(ctx context.Context) error {
 	}
 
 	err := authenticate(ctx)
-	if ctx.Err() != nil || !errors.Is(err, errValidateUnavailable) || !s.postponeRevalidation() {
+	if ctx.Err() != nil || !errors.Is(err, ErrValidateUnavailable) || !s.postponeRevalidation() {
 		return err
 	}
 	s.logger.Warn("复核登录失败，沿用上次的校验结果", "error", err, "retry_in", s.revalidateInterval.String())
@@ -141,15 +147,17 @@ func (s *State) ensureDeviceCodeAuthenticated(ctx context.Context) error {
 	return s.commitLogin(accessToken, userID)
 }
 
-// commitLogin 启用校验通过的登录，新登录保存失败会在重启后丢失，因此报错且不启用；复核当前登录时只记警告
+// commitLogin 启用校验通过的登录，新登录保存失败时报错并保留原来的 Cookie；复核当前登录时只记警告
 func (s *State) commitLogin(accessToken string, userID int64) error {
 	if err := s.checkBoundUser(userID); err != nil {
 		return err
 	}
+	previousToken, previousUserID := s.cookieValue("auth-token"), s.cookieValue("persistent")
 	s.updatePersistentCookies(accessToken, strconv.FormatInt(userID, 10))
 	if err := s.httpClient.CookieJar().Save(); err != nil {
 		if accessToken != s.currentAccessToken() {
-			return fmt.Errorf("保存认证 Cookie 失败: %w", err)
+			s.updatePersistentCookies(previousToken, previousUserID)
+			return fmt.Errorf("%w: %w", ErrLoginNotSaved, err)
 		}
 		s.logger.Warn("复核登录后保存 Cookie 失败，继续使用当前登录", "error", err)
 	}
@@ -173,20 +181,19 @@ func (s *State) restoreAccessToken(ctx context.Context) (string, error) {
 	return accessToken, nil
 }
 
+// CheckReachable 确认能连上校验端点，请求不带凭据，通过不说明登录有效
+func (s *State) CheckReachable(ctx context.Context) error {
+	_, err := s.requestValidate(ctx, httpclient.Request{MaxAttempts: reachabilityMaxAttempts})
+	return err
+}
+
 func (s *State) validateAccessToken(ctx context.Context, accessToken string) (validateResponse, int, error) {
 	headers := make(http.Header)
 	headers.Set("Authorization", "OAuth "+accessToken)
 
-	response, err := s.httpClient.Do(ctx, httpclient.Request{
-		Method:  http.MethodGet,
-		URL:     s.validateEndpoint,
-		Headers: headers,
-	})
+	response, err := s.requestValidate(ctx, httpclient.Request{Headers: headers})
 	if err != nil {
-		return validateResponse{}, 0, fmt.Errorf("%w: %w", errValidateUnavailable, err)
-	}
-	if response.StatusCode == http.StatusTooManyRequests {
-		return validateResponse{}, response.StatusCode, fmt.Errorf("%w: 状态码 %d", errValidateUnavailable, response.StatusCode)
+		return validateResponse{}, 0, err
 	}
 	if response.StatusCode == http.StatusUnauthorized {
 		return validateResponse{}, http.StatusUnauthorized, nil
@@ -201,6 +208,19 @@ func (s *State) validateAccessToken(ctx context.Context, accessToken string) (va
 	}
 
 	return parsed, response.StatusCode, nil
+}
+
+// requestValidate 请求校验端点，端点没有给出结论时返回 ErrValidateUnavailable
+func (s *State) requestValidate(ctx context.Context, request httpclient.Request) (httpclient.Response, error) {
+	request.Method, request.URL = http.MethodGet, s.validateEndpoint
+	response, err := s.httpClient.Do(ctx, request)
+	if err != nil {
+		return httpclient.Response{}, fmt.Errorf("%w: %w", ErrValidateUnavailable, err)
+	}
+	if response.StatusCode == http.StatusTooManyRequests {
+		return httpclient.Response{}, fmt.Errorf("%w: 状态码 %d", ErrValidateUnavailable, response.StatusCode)
+	}
+	return response, nil
 }
 
 func (s *State) currentAccessToken() string {
@@ -240,17 +260,16 @@ func (s *State) cookieValue(name string) string {
 	return ""
 }
 
+// updatePersistentCookies 更新登录 Cookie，值为空时删除
 func (s *State) updatePersistentCookies(accessToken string, userID string) {
-	s.httpClient.CookieJar().SetCookies(s.clientURL, []*http.Cookie{
-		{
-			Name:  "auth-token",
-			Value: accessToken,
-			Path:  "/",
-		},
-		{
-			Name:  "persistent",
-			Value: userID,
-			Path:  "/",
-		},
-	})
+	cookies := []*http.Cookie{
+		{Name: "auth-token", Value: accessToken, Path: "/"},
+		{Name: "persistent", Value: userID, Path: "/"},
+	}
+	for _, cookie := range cookies {
+		if cookie.Value == "" {
+			cookie.MaxAge = -1
+		}
+	}
+	s.httpClient.CookieJar().SetCookies(s.clientURL, cookies)
 }
