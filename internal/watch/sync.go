@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"twitchdropsminergo/internal/gql"
 )
@@ -26,7 +27,7 @@ func (t *Tracker) syncFetchedChannel(ctx context.Context, spec channelSpec) (boo
 		return false, err
 	}
 
-	t.applyFetched(spec.ID, spec.Epoch, fetched)
+	t.applyFetched(spec, fetched)
 	return fetched.Stream != nil, nil
 }
 
@@ -102,7 +103,7 @@ func (t *Tracker) SyncChannels(ctx context.Context, channelIDs ...int64) error {
 			t.logger.Warn("没有查到直播信息，保留频道原状态", "channel_id", spec.ID, "login", spec.Login, "error", err)
 			continue
 		}
-		t.applyFetched(spec.ID, spec.Epoch, fetched[spec.ID])
+		t.applyFetched(spec, fetched[spec.ID])
 	}
 
 	return nil
@@ -114,52 +115,35 @@ func (t *Tracker) CheckOnline(channelID int64) error {
 	}
 
 	t.mu.Lock()
+	defer t.mu.Unlock()
+
 	tracked, ok := t.channels[channelID]
 	if !ok || tracked == nil || tracked.channel == nil {
-		t.mu.Unlock()
 		return ErrChannelNotTracked
 	}
+	tracked.eventSeq = t.nextSequenceLocked()
 	if tracked.pendingCancel != nil {
-		t.mu.Unlock()
 		return nil
 	}
 
 	pendingCtx, cancel := context.WithCancel(t.ctx)
-	tracked.pendingSeq++
-	sequence := tracked.pendingSeq
 	tracked.pendingCancel = cancel
 	tracked.channel.PendingStream = true
-	t.wg.Add(1)
-	t.mu.Unlock()
-
-	go func() {
-		defer t.wg.Done()
-
-		if err := t.sleep(pendingCtx, t.onlineDelay); err != nil {
-			return
-		}
-
-		t.mu.Lock()
-		tracked, ok := t.channels[channelID]
-		if !ok || tracked == nil || tracked.channel == nil || tracked.pendingCancel == nil || tracked.pendingSeq != sequence {
-			t.mu.Unlock()
-			return
-		}
-		tracked.pendingCancel = nil
-		tracked.channel.PendingStream = false
-		spec := channelSpec{
-			ID:          tracked.channel.ID,
-			Login:       tracked.channel.Login,
-			DisplayName: tracked.channel.DisplayName,
-			ACLBased:    tracked.channel.ACLBased,
-			Epoch:       tracked.epoch,
-		}
-		t.mu.Unlock()
-
-		if _, err := t.syncFetchedChannel(t.ctx, spec); err != nil {
-			t.logger.Warn("检查频道上线失败", "channel_id", spec.ID, "login", spec.Login, "error", err)
-		}
-	}()
-
+	t.wg.Go(func() { t.recheckChannel(pendingCtx, channelID) })
 	return nil
+}
+
+// recheckChannel 每隔 onlineDelay 查询一次，直到事件之后的查询成功、频道下播或移除、跟踪器关闭时 pendingCtx 被取消
+func (t *Tracker) recheckChannel(pendingCtx context.Context, channelID int64) {
+	failureLevel := slog.LevelWarn
+	for pendingCtx.Err() == nil && t.sleep(pendingCtx, t.onlineDelay) == nil {
+		spec, err := t.lookupChannel(channelID)
+		if err != nil {
+			return
+		}
+		if _, err := t.syncFetchedChannel(pendingCtx, spec); err != nil && pendingCtx.Err() == nil {
+			t.logger.Log(pendingCtx, failureLevel, "检查频道上线失败，将继续重试", "channel_id", spec.ID, "login", spec.Login, "retry_in", t.onlineDelay.String(), "error", err)
+			failureLevel = slog.LevelDebug
+		}
+	}
 }

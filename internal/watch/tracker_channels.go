@@ -15,6 +15,7 @@ func (t *Tracker) AddChannel(channel domain.Channel) {
 	defer t.mu.Unlock()
 
 	cloned := cloneChannel(&channel)
+	cloned.PendingStream = false // 是否在等待复核由跟踪器自己决定
 	if existing, ok := t.channels[channel.ID]; ok && existing != nil {
 		if cloned.DisplayName == "" {
 			cloned.DisplayName = existing.channel.DisplayName
@@ -22,17 +23,15 @@ func (t *Tracker) AddChannel(channel domain.Channel) {
 		if cloned.Stream == nil {
 			cloned.Stream = cloneStream(existing.channel.Stream)
 		}
-		if !cloned.PendingStream {
-			cloned.PendingStream = existing.channel.PendingStream
-		}
-		existing.epoch = t.bumpEpochLocked()
+		cloned.PendingStream = existing.channel.PendingStream
+		existing.updatedSeq = t.nextSequenceLocked()
 		existing.channel = &cloned
 		return
 	}
 
 	t.channels[channel.ID] = &trackedChannel{
-		channel: &cloned,
-		epoch:   t.bumpEpochLocked(),
+		channel:    &cloned,
+		updatedSeq: t.nextSequenceLocked(),
 	}
 }
 
@@ -48,9 +47,7 @@ func (t *Tracker) RemoveChannel(channelID int64) {
 	if !ok || tracked == nil {
 		return
 	}
-	if tracked.pendingCancel != nil {
-		tracked.pendingCancel()
-	}
+	tracked.stopRecheck()
 	delete(t.channels, channelID)
 }
 
@@ -70,7 +67,7 @@ func (t *Tracker) Channel(channelID int64) (domain.Channel, bool) {
 	return cloneChannel(tracked.channel), true
 }
 
-func (t *Tracker) applyFetched(channelID int64, expectedEpoch uint64, fetched fetchedChannel) {
+func (t *Tracker) applyFetched(spec channelSpec, fetched fetchedChannel) {
 	var (
 		before  domain.Channel
 		after   domain.Channel
@@ -86,21 +83,19 @@ func (t *Tracker) applyFetched(channelID int64, expectedEpoch uint64, fetched fe
 		}
 	}()
 
-	tracked, ok := t.channels[channelID]
+	tracked, ok := t.channels[spec.ID]
 	if !ok || tracked == nil || tracked.channel == nil {
 		return
 	}
-	if tracked.epoch != expectedEpoch {
+	if spec.StartSeq < tracked.updatedSeq {
 		return
 	}
 	before = cloneChannel(tracked.channel)
 
-	if tracked.pendingCancel != nil {
-		tracked.pendingCancel()
-		tracked.pendingCancel = nil
+	tracked.updatedSeq = spec.StartSeq
+	if spec.StartSeq > tracked.eventSeq {
+		tracked.stopRecheck()
 	}
-
-	tracked.channel.PendingStream = false
 	if fetched.DisplayName != "" {
 		tracked.channel.DisplayName = fetched.DisplayName
 	}
@@ -131,12 +126,8 @@ func (t *Tracker) setOffline(channelID int64) {
 		return
 	}
 	before = cloneChannel(tracked.channel)
-	tracked.epoch = t.bumpEpochLocked()
-	if tracked.pendingCancel != nil {
-		tracked.pendingCancel()
-		tracked.pendingCancel = nil
-	}
-	tracked.channel.PendingStream = false
+	tracked.updatedSeq = t.nextSequenceLocked()
+	tracked.stopRecheck()
 	tracked.channel.Stream = nil
 	after = cloneChannel(tracked.channel)
 	handler = t.onChange

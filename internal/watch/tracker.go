@@ -61,28 +61,48 @@ type Tracker struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	mu           sync.Mutex
-	channels     map[int64]*trackedChannel
-	epochCounter uint64
-	onChange     func(before, after domain.Channel)
-	wg           sync.WaitGroup
+	mu       sync.Mutex
+	channels map[int64]*trackedChannel
+	sequence uint64
+	onChange func(before, after domain.Channel)
+	wg       sync.WaitGroup
 }
 
 type trackedChannel struct {
 	playbackURL         string
 	playbackBroadcastID int64
 	channel             *domain.Channel
-	epoch               uint64
-	pendingSeq          uint64
+	updatedSeq          uint64 // 当前状态对应的时刻，更早开始的查询不能覆盖它
+	eventSeq            uint64 // 最近一次需要复核的事件，更晚开始的查询成功后就不用再复核
 	pendingCancel       context.CancelFunc
 }
 
+func (c *trackedChannel) stopRecheck() {
+	if c.pendingCancel == nil {
+		return
+	}
+	c.pendingCancel()
+	c.pendingCancel = nil
+	c.channel.PendingStream = false
+}
+
+// channelSpec 描述一次查询，StartSeq 用来判断它和状态更新、事件的先后
 type channelSpec struct {
 	ID          int64
 	Login       string
 	DisplayName string
 	ACLBased    bool
-	Epoch       uint64
+	StartSeq    uint64
+}
+
+func (t *Tracker) startQueryLocked(tracked *trackedChannel) channelSpec {
+	return channelSpec{
+		ID:          tracked.channel.ID,
+		Login:       tracked.channel.Login,
+		DisplayName: tracked.channel.DisplayName,
+		ACLBased:    tracked.channel.ACLBased,
+		StartSeq:    t.nextSequenceLocked(),
+	}
 }
 
 type fetchedChannel struct {
@@ -147,9 +167,10 @@ func NewTracker(options Options) (*Tracker, error) {
 	}, nil
 }
 
-func (t *Tracker) bumpEpochLocked() uint64 {
-	t.epochCounter++
-	return t.epochCounter
+// nextSequenceLocked 给查询开始、事件到达和状态更新排出统一的先后顺序
+func (t *Tracker) nextSequenceLocked() uint64 {
+	t.sequence++
+	return t.sequence
 }
 
 func (t *Tracker) Close(ctx context.Context) error {
@@ -164,13 +185,8 @@ func (t *Tracker) Close(ctx context.Context) error {
 
 	t.mu.Lock()
 	for _, tracked := range t.channels {
-		if tracked == nil || tracked.pendingCancel == nil {
-			continue
-		}
-		tracked.pendingCancel()
-		tracked.pendingCancel = nil
-		if tracked.channel != nil {
-			tracked.channel.PendingStream = false
+		if tracked != nil {
+			tracked.stopRecheck()
 		}
 	}
 	t.mu.Unlock()

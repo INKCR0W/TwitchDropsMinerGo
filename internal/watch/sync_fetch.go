@@ -18,13 +18,7 @@ func (t *Tracker) lookupChannel(channelID int64) (channelSpec, error) {
 		return channelSpec{}, ErrChannelNotTracked
 	}
 
-	return channelSpec{
-		ID:          tracked.channel.ID,
-		Login:       tracked.channel.Login,
-		DisplayName: tracked.channel.DisplayName,
-		ACLBased:    tracked.channel.ACLBased,
-		Epoch:       tracked.epoch,
-	}, nil
+	return t.startQueryLocked(tracked), nil
 }
 
 func (t *Tracker) collectChannels(channelIDs []int64) ([]channelSpec, error) {
@@ -37,13 +31,7 @@ func (t *Tracker) collectChannels(channelIDs []int64) ([]channelSpec, error) {
 			if tracked == nil || tracked.channel == nil {
 				continue
 			}
-			specs = append(specs, channelSpec{
-				ID:          tracked.channel.ID,
-				Login:       tracked.channel.Login,
-				DisplayName: tracked.channel.DisplayName,
-				ACLBased:    tracked.channel.ACLBased,
-				Epoch:       tracked.epoch,
-			})
+			specs = append(specs, t.startQueryLocked(tracked))
 		}
 		return specs, nil
 	}
@@ -54,13 +42,7 @@ func (t *Tracker) collectChannels(channelIDs []int64) ([]channelSpec, error) {
 		if !ok || tracked == nil || tracked.channel == nil {
 			return nil, ErrChannelNotTracked
 		}
-		specs = append(specs, channelSpec{
-			ID:          tracked.channel.ID,
-			Login:       tracked.channel.Login,
-			DisplayName: tracked.channel.DisplayName,
-			ACLBased:    tracked.channel.ACLBased,
-			Epoch:       tracked.epoch,
-		})
+		specs = append(specs, t.startQueryLocked(tracked))
 	}
 	return specs, nil
 }
@@ -99,6 +81,9 @@ func (t *Tracker) fetchChannel(ctx context.Context, spec channelSpec) (fetchedCh
 	}
 
 	response, err = t.gqlClient.Do(ctx, available)
+	if ctx.Err() != nil {
+		return fetchedChannel{}, fmt.Errorf("请求 AvailableDrops 失败: %w", ctx.Err())
+	}
 	if err == nil {
 		fetched.Stream.OfferedCampaignIDs, err = parseAvailableDropsResponse(response)
 	}
