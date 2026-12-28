@@ -207,6 +207,7 @@ func (s *State) Snapshot() Snapshot {
 	}
 }
 
+// Invalidate 让下一次 Validate 重新校验当前登录，登录信息和绑定的账号保持不变，校验正在进行时以那次的结果为准
 func (s *State) Invalidate() {
 	if s == nil {
 		return
@@ -214,7 +215,7 @@ func (s *State) Invalidate() {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.accessToken = ""
+	s.lastValidatedAt = time.Time{}
 }
 
 func (s *State) Clear() {

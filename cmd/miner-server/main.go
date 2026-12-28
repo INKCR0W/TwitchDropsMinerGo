@@ -165,6 +165,7 @@ func run(args []string) int {
 			UserAgent: clientInfo.UserAgent,
 			GQL:       true,
 		}),
+		OnUnauthorized: authState.Invalidate,
 	})
 	if err != nil {
 		return failRun(application, logger, "初始化 GQL 客户端失败", err)

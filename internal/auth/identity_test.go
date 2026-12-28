@@ -74,3 +74,24 @@ func TestBoundUserRejectsDifferentValidatedIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestInvalidateKeepsCredentialsAndBoundUser(t *testing.T) {
+	state, _ := sessionTestState(t, 200, httpclient.AndroidAppClient.ClientID, "7")
+	if err := state.ImportSession(t.Context(), Session{Version: SessionVersion, ClientID: httpclient.AndroidAppClient.ClientID, AccessToken: "token"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.BindUser(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	state.Invalidate()
+	if snapshot := state.Snapshot(); snapshot.UserID != 7 || snapshot.AccessToken != "token" {
+		t.Fatalf("等待复核期间登录信息不应丢失: user=%d", snapshot.UserID)
+	}
+	if got := state.Headers(HeadersOptions{GQL: true}).Get("Authorization"); got != "OAuth token" {
+		t.Fatal("等待复核期间不应发出匿名请求")
+	}
+	if state.boundUserID != 7 {
+		t.Fatal("Invalidate 解除了服务账号绑定")
+	}
+}

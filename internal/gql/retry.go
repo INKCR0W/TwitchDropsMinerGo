@@ -17,6 +17,31 @@ func DefaultBackoffConfig() httpclient.BackoffConfig {
 	return config
 }
 
+// send 发送一次请求，收到 401 时重新认证并再发一次
+func (c *Client) send(ctx context.Context, body []byte) (httpclient.Response, error) {
+	for reauthorized := false; ; reauthorized = true {
+		if err := c.limiter.Wait(ctx); err != nil {
+			return httpclient.Response{}, err
+		}
+		headers, err := c.buildHeaders(ctx)
+		if err != nil {
+			return httpclient.Response{}, err
+		}
+
+		response, err := c.httpClient.Do(ctx, httpclient.Request{
+			Method:  http.MethodPost,
+			URL:     c.endpoint,
+			Headers: headers,
+			Body:    body,
+		})
+		if err != nil || response.StatusCode != http.StatusUnauthorized || reauthorized || c.onUnauthorized == nil {
+			return response, err
+		}
+		c.logger.Warn("GQL 请求被拒绝(401)，重新校验登录后重试")
+		c.onUnauthorized()
+	}
+}
+
 func retryAfterDelay(header http.Header) time.Duration {
 	value := header.Get("Retry-After")
 	if value == "" {

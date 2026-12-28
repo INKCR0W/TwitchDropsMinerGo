@@ -29,6 +29,7 @@ type ClientOptions struct {
 	HTTPClient      *httpclient.Client
 	ClientInfo      httpclient.ClientInfo
 	HeadersProvider HeadersProvider
+	OnUnauthorized  func() // 收到 HTTP 401 时调用，之后重新取请求头并重试一次
 	Limiter         Limiter
 	Endpoint        string
 	Backoff         httpclient.BackoffConfig
@@ -41,6 +42,7 @@ type Client struct {
 	httpClient      *httpclient.Client
 	clientInfo      httpclient.ClientInfo
 	headersProvider HeadersProvider
+	onUnauthorized  func()
 	limiter         Limiter
 	endpoint        string
 	backoff         httpclient.BackoffConfig
@@ -122,6 +124,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 		httpClient:      options.HTTPClient,
 		clientInfo:      clientInfo,
 		headersProvider: headersProvider,
+		onUnauthorized:  options.OnUnauthorized,
 		limiter:         limiter,
 		endpoint:        endpoint,
 		backoff:         backoff,
@@ -188,21 +191,7 @@ func (c *Client) do(ctx context.Context, payload any, single bool) ([]BatchResul
 	attempt := 0
 	for {
 		attempt++
-		if err := c.limiter.Wait(ctx); err != nil {
-			return nil, err
-		}
-
-		headers, err := c.buildHeaders(ctx)
-		if err != nil {
-			return nil, err
-		}
-
-		response, err := c.httpClient.Do(ctx, httpclient.Request{
-			Method:  http.MethodPost,
-			URL:     c.endpoint,
-			Headers: headers,
-			Body:    body,
-		})
+		response, err := c.send(ctx, body)
 		if err != nil {
 			return nil, err
 		}
@@ -219,6 +208,9 @@ func (c *Client) do(ctx context.Context, payload any, single bool) ([]BatchResul
 				return nil, err
 			}
 			continue
+		}
+		if response.StatusCode != http.StatusOK {
+			return nil, &RequestError{Message: fmt.Sprintf("GQL 请求失败: HTTP %d: %.200s", response.StatusCode, response.Body)}
 		}
 
 		var responses []Response
