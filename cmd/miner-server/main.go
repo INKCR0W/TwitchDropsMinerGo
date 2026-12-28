@@ -142,6 +142,7 @@ func run(args []string) int {
 	}()
 
 	baseAuthState, err := auth.New(auth.Options{
+		Logger:               logger,
 		HTTPClient:           httpClient,
 		ClientInfo:           clientInfo,
 		DeviceCodeHandler:    deviceCodeNotifier(logger, os.Stdout, layout.PendingLoginFile),

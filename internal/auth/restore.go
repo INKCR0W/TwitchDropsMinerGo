@@ -2,13 +2,18 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"twitchdropsminergo/internal/httpclient"
 )
+
+// errValidateUnavailable 表示校验端点暂时没有给出结论，不说明登录是否有效
+var errValidateUnavailable = errors.New("请求 token validate 失败")
 
 type validateResponse struct {
 	ClientID string `json:"client_id"`
@@ -37,10 +42,34 @@ func (s *State) ensureDeviceID(ctx context.Context) error {
 	return nil
 }
 
+// ensureAuthenticated 复核当前登录或取得新登录，校验端点暂时出错时沿用上次成功的结果
 func (s *State) ensureAuthenticated(ctx context.Context) error {
+	authenticate := s.ensureDeviceCodeAuthenticated
 	if s.clientInfo.ClientID == httpclient.AndroidAppClient.ClientID {
-		return s.ensureBrowserAuthenticated(ctx)
+		authenticate = s.ensureBrowserAuthenticated
 	}
+
+	err := authenticate(ctx)
+	if ctx.Err() != nil || !errors.Is(err, errValidateUnavailable) || !s.postponeRevalidation() {
+		return err
+	}
+	s.logger.Warn("复核登录失败，沿用上次的校验结果", "error", err, "retry_in", s.revalidateInterval.String())
+	return nil
+}
+
+// postponeRevalidation 把复核推迟一个周期，没有可以沿用的校验结果时返回 false
+func (s *State) postponeRevalidation() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.revalidateAt.IsZero() {
+		return false
+	}
+	s.revalidateAt = s.now().Add(s.revalidateInterval)
+	return true
+}
+
+func (s *State) ensureDeviceCodeAuthenticated(ctx context.Context) error {
 	var validated validateResponse
 	var accessToken string
 
@@ -109,20 +138,25 @@ func (s *State) ensureAuthenticated(ctx context.Context) error {
 	if accessToken == "" {
 		return fmt.Errorf("保存认证 Cookie 失败: access token 为空")
 	}
+	return s.commitLogin(accessToken, userID)
+}
+
+// commitLogin 启用校验通过的登录，新登录保存失败会在重启后丢失，因此报错且不启用；复核当前登录时只记警告
+func (s *State) commitLogin(accessToken string, userID int64) error {
 	if err := s.checkBoundUser(userID); err != nil {
 		return err
 	}
-	s.setAccessToken(accessToken)
-	s.setValidatedAccessState(userID)
-	s.updatePersistentCookies(accessToken, validated.UserID)
+	s.updatePersistentCookies(accessToken, strconv.FormatInt(userID, 10))
 	if err := s.httpClient.CookieJar().Save(); err != nil {
-		return fmt.Errorf("保存认证 Cookie 失败: %w", err)
+		if accessToken != s.currentAccessToken() {
+			return fmt.Errorf("保存认证 Cookie 失败: %w", err)
+		}
+		s.logger.Warn("复核登录后保存 Cookie 失败，继续使用当前登录", "error", err)
 	}
-
+	s.setValidatedLogin(accessToken, userID)
 	if s.onAuthenticated != nil {
 		s.onAuthenticated()
 	}
-
 	return nil
 }
 
@@ -149,7 +183,10 @@ func (s *State) validateAccessToken(ctx context.Context, accessToken string) (va
 		Headers: headers,
 	})
 	if err != nil {
-		return validateResponse{}, 0, fmt.Errorf("请求 token validate 失败: %w", err)
+		return validateResponse{}, 0, fmt.Errorf("%w: %w", errValidateUnavailable, err)
+	}
+	if response.StatusCode == http.StatusTooManyRequests {
+		return validateResponse{}, response.StatusCode, fmt.Errorf("%w: 状态码 %d", errValidateUnavailable, response.StatusCode)
 	}
 	if response.StatusCode == http.StatusUnauthorized {
 		return validateResponse{}, http.StatusUnauthorized, nil
@@ -173,27 +210,22 @@ func (s *State) currentAccessToken() string {
 	return s.accessToken
 }
 
-func (s *State) setAccessToken(accessToken string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	s.accessToken = accessToken
-}
-
 func (s *State) clearAccessState() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	s.accessToken = ""
 	s.userID = 0
+	s.revalidateAt = time.Time{}
 }
 
-func (s *State) setValidatedAccessState(userID int64) {
+func (s *State) setValidatedLogin(accessToken string, userID int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	s.accessToken = accessToken
 	s.userID = userID
-	s.lastValidatedAt = s.now().UTC()
+	s.revalidateAt = s.now().Add(s.revalidateInterval)
 }
 
 func (s *State) cookieValue(name string) string {

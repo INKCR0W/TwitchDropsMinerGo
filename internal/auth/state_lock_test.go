@@ -97,7 +97,7 @@ func TestValidateStopsWaitingForStalledValidationWhenContextEnds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New 返回错误: %v", err)
 	}
-	state.setAccessToken("token")
+	state.accessToken = "token"
 
 	holderCtx, stopHolder := context.WithCancel(t.Context())
 	holderDone := make(chan error, 1)

@@ -17,13 +17,18 @@ import (
 
 func sessionTestState(t *testing.T, status int, returnedClient, userID string) (*State, string) {
 	t.Helper()
+	return sessionTestStateReplying(t, func() int { return status }, returnedClient, userID)
+}
+
+func sessionTestStateReplying(t *testing.T, reply func() int, returnedClient, userID string) (*State, string) {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/":
 			http.SetCookie(w, &http.Cookie{Name: "unique_id", Value: "device-1", Path: "/"})
 			w.WriteHeader(http.StatusOK)
 		case "/validate":
-			writeJSON(t, w, status, map[string]any{"client_id": returnedClient, "user_id": userID})
+			writeJSON(t, w, reply(), map[string]any{"client_id": returnedClient, "user_id": userID})
 		default:
 			t.Errorf("unexpected request: %s", r.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)

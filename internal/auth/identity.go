@@ -16,7 +16,7 @@ func (s *State) BindUser(ctx context.Context) (int64, error) {
 	defer s.validateMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.userID <= 0 || s.accessToken == "" || s.lastValidatedAt.IsZero() {
+	if s.userID <= 0 || s.accessToken == "" || s.revalidateAt.IsZero() {
 		return 0, fmt.Errorf("绑定账号前需要完成认证校验")
 	}
 	if s.boundUserID != 0 && s.boundUserID != s.userID {

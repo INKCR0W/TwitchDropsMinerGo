@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/url"
 	"strings"
 	"sync"
@@ -30,6 +32,7 @@ type Snapshot struct {
 }
 
 type Options struct {
+	Logger               *slog.Logger
 	HTTPClient           *httpclient.Client
 	ClientInfo           httpclient.ClientInfo
 	DeviceEndpoint       string
@@ -44,6 +47,7 @@ type Options struct {
 }
 
 type State struct {
+	logger             *slog.Logger
 	httpClient         *httpclient.Client
 	clientInfo         httpclient.ClientInfo
 	clientURL          *url.URL
@@ -57,15 +61,15 @@ type State struct {
 	onAuthenticated    func()
 	revalidateInterval time.Duration
 
-	validateMu      ContextMutex
-	mu              sync.Mutex
-	userID          int64
-	boundUserID     int64
-	deviceID        string
-	sessionID       string
-	accessToken     string
-	clientVersion   string
-	lastValidatedAt time.Time
+	validateMu    ContextMutex
+	mu            sync.Mutex
+	userID        int64
+	boundUserID   int64
+	deviceID      string
+	sessionID     string
+	accessToken   string
+	clientVersion string
+	revalidateAt  time.Time // 下一次复核的时间，零值表示没有可沿用的校验结果
 }
 
 func New(options Options) (*State, error) {
@@ -86,6 +90,11 @@ func New(options Options) (*State, error) {
 	}
 	if clientURL.Scheme == "" || clientURL.Host == "" {
 		return nil, fmt.Errorf("认证客户端 URL 必须包含协议和主机")
+	}
+
+	logger := options.Logger
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 
 	now := options.Clock
@@ -124,6 +133,7 @@ func New(options Options) (*State, error) {
 	}
 
 	return &State{
+		logger:             logger,
 		httpClient:         options.HTTPClient,
 		clientInfo:         clientInfo,
 		clientURL:          clientURL,
@@ -167,8 +177,7 @@ func (s *State) Validate(ctx context.Context) error {
 	}
 
 	hasDevice := s.deviceID != ""
-	alreadyAuthenticated := s.accessToken != "" && s.userID != 0 &&
-		s.now().UTC().Before(s.lastValidatedAt.Add(s.revalidateInterval))
+	alreadyAuthenticated := s.now().Before(s.revalidateAt)
 	s.mu.Unlock()
 
 	if s.clientInfo.ClientID == httpclient.AndroidAppClient.ClientID && !alreadyAuthenticated {
@@ -215,7 +224,7 @@ func (s *State) Invalidate() {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.lastValidatedAt = time.Time{}
+	s.revalidateAt = time.Time{}
 }
 
 func (s *State) Clear() {
@@ -231,6 +240,7 @@ func (s *State) Clear() {
 	s.sessionID = ""
 	s.accessToken = ""
 	s.clientVersion = ""
+	s.revalidateAt = time.Time{}
 }
 
 func generateSessionID() (string, error) {

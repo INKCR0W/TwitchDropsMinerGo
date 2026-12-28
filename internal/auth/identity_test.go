@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"testing"
+	"time"
 
 	"twitchdropsminergo/internal/httpclient"
 )
@@ -39,8 +40,7 @@ func TestBoundUserRejectsDifferentValidatedIdentity(t *testing.T) {
 			}
 			state, path := sessionTestState(t, 200, clientID, "42")
 			state.clientInfo.ClientID = clientID
-			state.setAccessToken("old-token")
-			state.setValidatedAccessState(7)
+			state.setValidatedLogin("old-token", 7)
 			state.updatePersistentCookies("old-token", "7")
 			if err := state.httpClient.CookieJar().Save(); err != nil {
 				t.Fatal(err)
@@ -55,7 +55,7 @@ func TestBoundUserRejectsDifferentValidatedIdentity(t *testing.T) {
 			if mode == "import" {
 				err = state.ImportSession(context.Background(), Session{Version: SessionVersion, ClientID: clientID, AccessToken: "new-token"})
 			} else {
-				state.lastValidatedAt = state.lastValidatedAt.Add(-2 * state.revalidateInterval)
+				state.now = func() time.Time { return time.Now().Add(2 * state.revalidateInterval) }
 				err = state.Validate(context.Background())
 			}
 			if err == nil {
