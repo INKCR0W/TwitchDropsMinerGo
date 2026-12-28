@@ -96,3 +96,19 @@ func TestReplaceFromTempReportsReplacementAndRestoreFailures(t *testing.T) {
 		t.Errorf("恢复失败应保留备份内容, got=%q", actual)
 	}
 }
+
+func TestSaveJSONFileSucceedsWhenOldBackupCannotBeRemoved(t *testing.T) {
+	// 非空目录能改名成备份却删不掉，相当于旧备份被其他程序占用
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.MkdirAll(filepath.Join(path, "occupied"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := SaveJSONFile(path, map[string]int{"minutes": 7}); err != nil {
+		t.Fatalf("新内容已写进主文件，不应报告保存失败: %v", err)
+	}
+	saved, err := LoadJSONFile(path, map[string]int{})
+	if err != nil || saved["minutes"] != 7 {
+		t.Fatalf("主文件应是新内容: %v err=%v", saved, err)
+	}
+}

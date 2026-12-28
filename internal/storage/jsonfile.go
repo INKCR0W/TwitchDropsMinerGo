@@ -98,7 +98,7 @@ func MarshalJSONFile(value any) ([]byte, error) {
 }
 
 // SaveJSONFile 保存程序自有文件，替换期间用 .bak 保留旧内容
-// 成功表示新 JSON 已替换主文件；目录同步失败会记录警告，断电持久性仍未确认
+// 返回错误表示新 JSON 没有生效；替换主文件之后的清理备份、同步目录失败只记录警告
 func SaveJSONFile(path string, value any) error {
 	return saveJSONFile(path, value, replaceWithBackup, syncDir)
 }
@@ -142,7 +142,6 @@ func saveJSONFile(path string, value any, replace func(tempPath, path string) er
 		return err
 	}
 
-	// 新内容已经写进主文件，返回错误会被调用方当成没有保存
 	if err := syncDirectory(directory); err != nil {
 		slog.Warn("JSON 文件已替换，目录同步失败，断电持久性未确认", "path", path, "directory", directory, "error", err)
 	}
@@ -160,8 +159,9 @@ func replaceWithBackup(tempPath, path string) error {
 		return err
 	}
 
+	// 主文件完好时不会读取备份，没清掉的由下次保存删除
 	if err := os.Remove(backupPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("清理备份文件失败: %w", err)
+		slog.Warn("JSON 文件已替换，旧备份没能清理", "path", backupPath, "error", err)
 	}
 	return nil
 }
