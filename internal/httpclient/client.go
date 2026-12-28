@@ -127,6 +127,11 @@ func New(options Options) (*Client, error) {
 	transport.MaxIdleConns = 50
 	transport.MaxIdleConnsPerHost = 50
 	transport.MaxConnsPerHost = 50
+	// 连接静默断开时没有任何通知，只能靠 ping 发现；两项之和须小于 requestTimeout，重试才能换到新连接
+	transport.HTTP2 = &http.HTTP2Config{
+		SendPingTimeout: requestTimeout / 4,
+		PingTimeout:     requestTimeout / 2,
+	}
 
 	if proxyURL != nil {
 		transport.Proxy = http.ProxyURL(proxyURL)
