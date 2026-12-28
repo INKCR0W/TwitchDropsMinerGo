@@ -3,6 +3,7 @@ package pubsub
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -30,28 +31,11 @@ func (s *shard) run(ctx context.Context) {
 		}
 
 		s.setState(ShardStateConnecting, false)
-		if err := s.manager.auth.Validate(ctx); err != nil {
-			s.manager.logger.Warn("验证 PubSub 认证失败", "shard", s.index, "error", err)
-			if err := s.manager.sleep(ctx, backoff.Next()); err != nil {
-				s.finishRun()
-				return
-			}
-			continue
-		}
-
-		headers, err := s.manager.buildHeaders(ctx)
+		conn, err := s.connect(ctx)
 		if err != nil {
-			s.manager.logger.Warn("构造 PubSub 握手请求头失败", "shard", s.index, "error", err)
-			if err := s.manager.sleep(ctx, backoff.Next()); err != nil {
-				s.finishRun()
-				return
+			if ctx.Err() == nil {
+				s.manager.logger.Warn("连接 PubSub 失败，准备重试", "shard", s.index, "error", err)
 			}
-			continue
-		}
-
-		conn, _, err := s.manager.dialer.DialContext(ctx, s.manager.endpoint, headers)
-		if err != nil {
-			s.manager.logger.Warn("连接 PubSub 失败", "shard", s.index, "error", err)
 			if err := s.manager.sleep(ctx, backoff.Next()); err != nil {
 				s.finishRun()
 				return
@@ -62,7 +46,8 @@ func (s *shard) run(ctx context.Context) {
 		s.setConn(conn)
 		s.setState(ShardStateConnecting, true)
 		connectedAt := s.manager.now()
-		if err := s.handleConnection(ctx, conn); err != nil && ctx.Err() == nil {
+		err = s.handleConnection(ctx, conn)
+		if err != nil && ctx.Err() == nil {
 			s.manager.logger.Warn("PubSub 连接断开，准备重连", "shard", s.index, "error", err)
 		}
 
@@ -80,7 +65,8 @@ func (s *shard) run(ctx context.Context) {
 		}
 
 		s.setState(ShardStateReconnecting, false)
-		if s.manager.now().Sub(connectedAt) >= minConnectionLifetimeForBackoffReset {
+		// 登录校验有效却持续被拒绝时，每次连接都可能存活较久，要继续拉长间隔
+		if !errors.Is(err, errAuthRejected) && s.manager.now().Sub(connectedAt) >= minConnectionLifetimeForBackoffReset {
 			backoff.Reset()
 		}
 		if err := s.manager.sleep(ctx, backoff.Next()); err != nil {
@@ -88,6 +74,18 @@ func (s *shard) run(ctx context.Context) {
 			return
 		}
 	}
+}
+
+func (s *shard) connect(ctx context.Context) (Connection, error) {
+	if err := s.manager.auth.Validate(ctx); err != nil {
+		return nil, fmt.Errorf("验证认证失败: %w", err)
+	}
+	headers, err := s.manager.buildHeaders(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("构造握手请求头失败: %w", err)
+	}
+	conn, _, err := s.manager.dialer.DialContext(ctx, s.manager.endpoint, headers)
+	return conn, err
 }
 
 func (s *shard) finishRun() {

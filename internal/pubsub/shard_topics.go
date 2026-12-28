@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strings"
 )
 
 func (s *shard) syncTopics(ctx context.Context, conn Connection) error {
@@ -60,7 +59,7 @@ func (s *shard) syncTopics(ctx context.Context, conn Connection) error {
 		return err
 	}
 
-	accessToken := strings.TrimSpace(s.manager.auth.Snapshot().AccessToken)
+	accessToken := s.manager.accessToken()
 	if accessToken == "" {
 		return fmt.Errorf("PubSub access token 为空")
 	}
@@ -76,7 +75,7 @@ func (s *shard) syncTopics(ctx context.Context, conn Connection) error {
 		if err != nil {
 			return err
 		}
-		s.markPending(nonce, "UNLISTEN", batch)
+		s.markPending(nonce, pendingSubmission{action: "UNLISTEN", topics: batch, accessToken: accessToken})
 	}
 
 	if len(added) == 0 {
@@ -98,7 +97,7 @@ func (s *shard) syncTopics(ctx context.Context, conn Connection) error {
 		if err != nil {
 			return err
 		}
-		s.markPending(nonce, "LISTEN", batch)
+		s.markPending(nonce, pendingSubmission{action: "LISTEN", topics: batch, accessToken: accessToken})
 	}
 
 	return nil

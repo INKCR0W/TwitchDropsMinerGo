@@ -40,6 +40,8 @@ func (s *stubAuthState) Snapshot() auth.Snapshot {
 	return s.snapshot
 }
 
+func (s *stubAuthState) Invalidate() {}
+
 type fakeDialer struct {
 	mu          sync.Mutex
 	connections []*fakeConn

@@ -2,17 +2,22 @@ package pubsub
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"twitchdropsminergo/internal/config"
 )
 
 type gorillaDialer struct {
 	dialer websocket.Dialer
+	proxy  func(*http.Request) (*url.URL, error)
 }
 
 type gorillaConnection struct {
@@ -20,25 +25,71 @@ type gorillaConnection struct {
 }
 
 func newGorillaDialer(proxyURL string) (Dialer, error) {
-	dialer := *websocket.DefaultDialer
-	if strings.TrimSpace(proxyURL) != "" {
-		parsedURL, err := url.Parse(proxyURL)
-		if err != nil {
-			return nil, fmt.Errorf("解析 PubSub 代理地址失败: %w", err)
-		}
-		dialer.Proxy = http.ProxyURL(parsedURL)
+	proxy, err := config.ParseProxyURL(proxyURL)
+	if err != nil {
+		return nil, fmt.Errorf("解析 PubSub 代理地址失败: %w", err)
 	}
 
-	return &gorillaDialer{dialer: dialer}, nil
+	dialer := &gorillaDialer{dialer: *websocket.DefaultDialer, proxy: websocket.DefaultDialer.Proxy}
+	dialer.dialer.TLSClientConfig = &tls.Config{}
+	if proxy != nil {
+		dialer.proxy = http.ProxyURL(proxy)
+	}
+	return dialer, nil
 }
 
+// DialContext 在 ctx 取消时立即结束，成功返回的连接不再受 ctx 影响
 func (d *gorillaDialer) DialContext(ctx context.Context, endpoint string, headers http.Header) (Connection, *http.Response, error) {
-	conn, response, err := d.dialer.DialContext(ctx, endpoint, headers)
+	proxy, err := d.proxyFor(endpoint)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	release := func() bool { return true }
+	connect := func(handshakeCtx context.Context, network, address string) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(handshakeCtx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		// 等待应答的读取不看 ctx，只能靠关闭底层连接中断；handshakeCtx 在拨号成功返回时也会取消，不能监听它
+		release = context.AfterFunc(ctx, func() { _ = conn.Close() })
+		return conn, nil
+	}
+
+	dialer := d.dialer
+	dialer.Proxy, dialer.NetDialContext = nil, connect
+	switch {
+	case proxy == nil:
+	case proxy.Scheme == "http" || proxy.Scheme == "https":
+		dialer.NetDialContext = func(handshakeCtx context.Context, network, target string) (net.Conn, error) {
+			conn, err := connect(handshakeCtx, network, proxyAddress(proxy))
+			if err != nil {
+				return nil, fmt.Errorf("连接代理失败: %w", err)
+			}
+			return d.openTunnel(handshakeCtx, conn, proxy, target)
+		}
+	default:
+		dialer.Proxy = http.ProxyURL(gorillaProxyURL(proxy))
+	}
+
+	conn, response, err := dialer.DialContext(ctx, endpoint, headers)
+	if !release() {
+		return nil, response, ctx.Err()
+	}
 	if err != nil {
 		return nil, response, err
 	}
 
 	return &gorillaConnection{conn: conn}, response, nil
+}
+
+func (d *gorillaDialer) proxyFor(endpoint string) (*url.URL, error) {
+	// 环境变量代理只认 http 和 https 请求
+	request, err := http.NewRequest(http.MethodGet, "http"+strings.TrimPrefix(endpoint, "ws"), nil)
+	if err != nil {
+		return nil, err
+	}
+	return d.proxy(request)
 }
 
 func (c *gorillaConnection) ReadMessage() (int, []byte, error) {

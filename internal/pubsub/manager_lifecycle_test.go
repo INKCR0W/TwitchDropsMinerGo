@@ -1,8 +1,10 @@
 package pubsub
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -96,5 +98,33 @@ func TestWaitUntilConnectedReturnsErrorWhenManagerNotRunning(t *testing.T) {
 
 	if err := manager.WaitUntilConnected(context.Background()); !errors.Is(err, ErrManagerNotRunning) {
 		t.Fatalf("停止后 WaitUntilConnected 应返回 ErrManagerNotRunning，实际为 %v", err)
+	}
+}
+
+func TestStopInterruptsStalledHandshakeWithoutWarning(t *testing.T) {
+	t.Parallel()
+
+	peer := newStalledPeer(t, false)
+	var logs bytes.Buffer
+	manager := newTestManager(t, Options{
+		Logger:   slog.New(slog.NewTextHandler(&logs, nil)),
+		Auth:     &stubAuthState{},
+		Endpoint: "ws://" + peer.address,
+	})
+	if err := manager.AddTopics(MustNewTopic(CategoryUser, TopicDrops, 99, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSignal(t, peer.reached, "没有开始握手")
+
+	ctx, cancel := context.WithTimeout(t.Context(), dialWatchdog)
+	defer cancel()
+	if err := manager.Stop(ctx, true); err != nil {
+		t.Fatalf("握手没有回应时应能立即停止: %v", err)
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("正常停止不应留下警告: %s", logs.String())
 	}
 }

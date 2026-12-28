@@ -14,7 +14,7 @@ func (s *shard) markUnsubmitted(keys []string) {
 	}
 }
 
-func (s *shard) markPending(nonce string, action string, topics []string) {
+func (s *shard) markPending(nonce string, submission pendingSubmission) {
 	if nonce == "" {
 		return
 	}
@@ -25,10 +25,7 @@ func (s *shard) markPending(nonce string, action string, topics []string) {
 	if s.pending == nil {
 		s.pending = make(map[string]pendingSubmission)
 	}
-	s.pending[nonce] = pendingSubmission{
-		action: action,
-		topics: append([]string(nil), topics...),
-	}
+	s.pending[nonce] = submission
 }
 
 func (s *shard) resolvePending(nonce string, responseErr string) error {
@@ -56,7 +53,11 @@ func (s *shard) resolvePending(nonce string, responseErr string) error {
 			if action == "" {
 				action = "请求"
 			}
-			return fmt.Errorf("PubSub %s 认证被拒绝: %s", action, responseErr)
+			// 换用新登录后，旧 token 的错误可能才到
+			if pending.accessToken == s.manager.accessToken() {
+				s.manager.auth.Invalidate()
+			}
+			return fmt.Errorf("PubSub %s %w: %s", action, errAuthRejected, responseErr)
 		}
 		s.manager.logger.Warn("PubSub 订阅被拒绝，丢弃相关 topic 并保持连接",
 			"shard", s.index, "action", pending.action, "error", responseErr, "topics", pending.topics)

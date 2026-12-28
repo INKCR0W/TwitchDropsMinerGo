@@ -26,11 +26,14 @@ const (
 var (
 	ErrTopicLimitExceeded = errors.New("PubSub topic 数量超过分片上限")
 	ErrManagerNotRunning  = errors.New("PubSub 管理器未启动")
+
+	errAuthRejected = errors.New("认证被拒绝")
 )
 
 type Authenticator interface {
 	Validate(context.Context) error
 	Snapshot() auth.Snapshot
+	Invalidate()
 }
 
 type HeadersProvider func(context.Context) (http.Header, error)
@@ -211,6 +214,10 @@ func NewManager(options Options) (*Manager, error) {
 		nonceGenerator:  nonceGenerator,
 		changed:         make(chan struct{}, 1),
 	}, nil
+}
+
+func (m *Manager) accessToken() string {
+	return strings.TrimSpace(m.auth.Snapshot().AccessToken)
 }
 
 func (m *Manager) buildHeaders(ctx context.Context) (http.Header, error) {
