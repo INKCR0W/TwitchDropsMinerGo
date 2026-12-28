@@ -142,16 +142,16 @@ func TestAccountProgressSaveFailureDoesNotFallBackToSharedFiles(t *testing.T) {
 		if err := watch.Record("campaign", "drop", 1, now.Add(time.Hour), now); err == nil {
 			t.Fatal("账号目录不可写时观看进度保存应失败")
 		}
-		if len(watch.Snapshot()) != 0 {
-			t.Fatal("失败保存不应提交内存观看记录")
+		if len(watch.Snapshot()) != 1 {
+			t.Fatal("失败保存不应丢掉内存观看记录")
 		}
 	}
 	if rewardErr == nil {
 		if _, err := reward.RecordCompletion("campaign", "drop", 1, now, now.Add(time.Hour)); err == nil {
 			t.Fatal("账号目录不可写时奖励进度保存应失败")
 		}
-		if len(reward.Snapshot()) != 0 {
-			t.Fatal("失败保存不应提交内存奖励记录")
+		if len(reward.Snapshot()) != 1 {
+			t.Fatal("失败保存不应丢掉内存奖励记录")
 		}
 	}
 	for _, name := range []string{"progress.json", "rewards.json"} {

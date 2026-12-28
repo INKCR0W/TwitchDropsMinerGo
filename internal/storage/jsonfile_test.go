@@ -123,7 +123,7 @@ func TestSaveJSONFileWarnsAfterDirectorySyncFailure(t *testing.T) {
 		return syncErr
 	})
 	if err != nil {
-		t.Fatalf("发布后的同步失败不应触发调用方回滚, got=%v", err)
+		t.Fatalf("新内容已写进主文件，目录同步失败不应算保存失败, got=%v", err)
 	}
 	if calls != 1 {
 		t.Errorf("应同步目录一次, got=%d", calls)

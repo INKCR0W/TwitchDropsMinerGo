@@ -232,7 +232,7 @@ func run(args []string) int {
 
 	if err := runService(ctx, stop,
 		namedRunner{name: "应用状态持久化", runner: application},
-		namedRunner{name: "调度服务", runner: schedulerInstance},
+		namedRunner{name: "调度服务", runner: progressFlusher{service: schedulerInstance, stores: accountProgress, logger: logger}},
 		namedRunner{name: "本地状态同步", runner: stateSync},
 	); err != nil {
 		return failRun(application, logger, "运行时退出失败", err)

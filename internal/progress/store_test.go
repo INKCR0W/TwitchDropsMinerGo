@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"twitchdropsminergo/internal/storage/storagetest"
 )
 
 func TestNewFileStorePreservesDirectoryOnReadError(t *testing.T) {
@@ -113,6 +115,33 @@ func TestRecordKeepsHighestMinutesAndSurvivesReload(t *testing.T) {
 	}
 }
 
+func TestRecordWithoutNewMinutesDoesNotRewriteFile(t *testing.T) {
+	t.Parallel()
+
+	store, path := testStore(t)
+	now := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
+	expires := now.Add(time.Hour)
+	if err := store.Record("campaign", "drop", 30, expires, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.Record("campaign", "drop", 30, expires, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Record("other", "drop", 0, expires, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("分钟数没有增加时不应重写文件: err=%v", err)
+	}
+	if entries := store.Snapshot(); len(entries) != 1 {
+		t.Fatalf("0 分钟不应留下记录: %#v", entries)
+	}
+}
+
 func TestRecordRejectsMissingExpiry(t *testing.T) {
 	t.Parallel()
 
@@ -159,28 +188,77 @@ func TestPruneExpiredRemovesEndedAndUndatedEntries(t *testing.T) {
 	}
 }
 
-func TestRecordRollsBackInMemoryStateWhenSaveFails(t *testing.T) {
+func TestFailedSaveKeepsMinutesAndIsRetried(t *testing.T) {
 	t.Parallel()
 
-	directory := t.TempDir()
-	store, err := NewFileStore(filepath.Join(directory, "progress.json"))
-	if err != nil {
-		t.Fatalf("NewFileStore 返回错误: %v", err)
-	}
 	now := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
-	if err := store.Record("campaign", "drop", 30, now.Add(time.Hour), now); err != nil {
-		t.Fatalf("首次 Record 失败: %v", err)
+	expires := now.Add(time.Hour)
+	for name, retry := range map[string]func(*FileStore) error{
+		"分钟数没有变化的记录": func(store *FileStore) error { return store.Record("campaign", "drop", 90, expires, now) },
+		"没有过期记录的清理": func(store *FileStore) error {
+			_, err := store.PruneExpired(now)
+			return err
+		},
+		"停机前补写": (*FileStore).Flush,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			store, path := testStore(t)
+			if err := store.Record("campaign", "drop", 30, expires, now); err != nil {
+				t.Fatal(err)
+			}
+			restore := storagetest.BlockSaves(t, path)
+			if err := store.Record("campaign", "drop", 90, expires, now); err == nil {
+				t.Fatal("写盘失败时 Record 应返回错误")
+			}
+			if entries := store.Snapshot(); len(entries) != 1 || entries[0].MinutesWatched != 90 {
+				t.Fatalf("写盘失败不应丢掉内存里的分钟数: %#v", entries)
+			}
+			if err := retry(store); err == nil {
+				t.Fatal("仍有内容没写进磁盘时应返回错误")
+			}
+
+			restore()
+			if err := retry(store); err != nil {
+				t.Fatalf("恢复后补写失败: %v", err)
+			}
+			if entries := reopenedEntries(t, path); len(entries) != 1 || entries[0].MinutesWatched != 90 {
+				t.Fatalf("恢复后应补写之前的分钟数: %#v", entries)
+			}
+		})
+	}
+}
+
+func TestFailedPruneIsRetried(t *testing.T) {
+	t.Parallel()
+
+	store, path := testStore(t)
+	now := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
+	if err := store.Record("ended", "drop", 30, now, now); err != nil {
+		t.Fatal(err)
+	}
+	restore := storagetest.BlockSaves(t, path)
+	if removed, err := store.PruneExpired(now); removed != 1 || err == nil {
+		t.Fatalf("应报告已清理的数量和写盘错误: removed=%d err=%v", removed, err)
 	}
 
-	store.path = filepath.Join(directory, "missing", "\x00", "progress.json")
-	if err := store.Record("campaign", "drop", 90, now.Add(time.Hour), now); err == nil {
-		t.Fatal("写盘失败时 Record 应返回错误")
+	restore()
+	if removed, err := store.PruneExpired(now); removed != 0 || err != nil {
+		t.Fatalf("同一条记录只应清理一次: removed=%d err=%v", removed, err)
 	}
+	if entries := reopenedEntries(t, path); len(entries) != 0 {
+		t.Fatalf("恢复后磁盘上的过期记录也应清掉: %#v", entries)
+	}
+}
 
-	entries := store.Snapshot()
-	if len(entries) != 1 || entries[0].MinutesWatched != 30 {
-		t.Fatalf("写盘失败后内存状态应回滚: %#v", entries)
+func reopenedEntries(t *testing.T, path string) []Entry {
+	t.Helper()
+	store, err := NewFileStore(path)
+	if err != nil {
+		t.Fatal(err)
 	}
+	return store.Snapshot()
 }
 
 func TestNewFileStoreRecoversFromCorruptFile(t *testing.T) {

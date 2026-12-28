@@ -2,11 +2,30 @@ package scheduler
 
 import (
 	"strings"
+	"sync"
 	"time"
 
 	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/inventory"
 )
+
+const saveWarningInterval = 20 * time.Minute
+
+// saveWarning 按间隔放行同一份进度的保存失败告警，保存每分钟都会重试，逐次告警会刷屏
+type saveWarning struct {
+	mu     sync.Mutex
+	nextAt time.Time
+}
+
+func (w *saveWarning) allow(now time.Time) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if now.Before(w.nextAt) {
+		return false
+	}
+	w.nextAt = now.Add(saveWarningInterval)
+	return true
+}
 
 func (s *Scheduler) processDropProgress(message dropEventMessage) {
 	if message.Data.DropID == "" {
@@ -118,13 +137,13 @@ func (s *Scheduler) recordRewardPartialProgressLocked(campaign *domain.DropsCamp
 		if drop == nil || drop.IsClaimed || drop.CurrentMinutes() <= 0 {
 			continue
 		}
-		if _, err := s.rewardProgress.RecordPartialProgress(campaign.ID, drop.ID, drop.CurrentMinutes(), now, campaign.EndsAt); err != nil {
-			s.logger.Warn("保存 reward campaign 观看进度失败", "campaign_id", campaign.ID, "drop_id", drop.ID, "error", err)
+		if _, err := s.rewardProgress.RecordPartialProgress(campaign.ID, drop.ID, drop.CurrentMinutes(), now, campaign.EndsAt); err != nil && s.rewardSaveWarning.allow(now) {
+			s.logger.Warn("保存 reward campaign 观看进度失败，稍后重试", "campaign_id", campaign.ID, "drop_id", drop.ID, "error", err)
 		}
 	}
 }
 
-// mergeRewardProgressLocked 保留请求期间新增或尚未落盘的本地分钟，只合并同一活动时间窗
+// mergeRewardProgressLocked 保留请求期间新增的本地分钟，只合并同一活动时间窗
 func (s *Scheduler) mergeRewardProgressLocked(snapshot inventory.Snapshot, now time.Time) {
 	for id, current := range s.snapshot.Campaigns {
 		next := snapshot.Campaigns[id]
@@ -154,16 +173,13 @@ func (s *Scheduler) recordRewardCompletedLocked(campaign *domain.DropsCampaign, 
 		return false
 	}
 
-	var saved bool
 	for _, drop := range campaign.Drops() {
 		if drop == nil || drop.CurrentMinutes() < drop.RequiredMinutes {
 			continue
 		}
 		if _, err := s.rewardProgress.RecordCompletion(campaign.ID, drop.ID, drop.CurrentMinutes(), now, campaign.EndsAt); err != nil {
-			s.logger.Warn("保存 reward campaign 完成状态失败", "campaign_id", campaign.ID, "drop_id", drop.ID, "error", err)
-			continue
+			s.logger.Warn("保存 reward campaign 完成状态失败，稍后重试", "campaign_id", campaign.ID, "drop_id", drop.ID, "error", err)
 		}
-		saved = true
 		drop.MarkClaimed()
 		s.logger.Info(
 			"reward campaign 已达到所需观看时间，请到兑换页面领取",
@@ -172,9 +188,6 @@ func (s *Scheduler) recordRewardCompletedLocked(campaign *domain.DropsCampaign, 
 			"reward", drop.Name,
 			"redeem_url", campaign.LinkURL,
 		)
-	}
-	if !saved {
-		return false
 	}
 	if aware, ok := s.refresher.(rewardProgressAwareRefresher); ok {
 		aware.UpdateRewardProgress(s.rewardProgress.Snapshot())
@@ -186,8 +199,8 @@ func (s *Scheduler) recordObservedMinutes(campaignID string, dropID string, minu
 	if s.watchProgress == nil {
 		return
 	}
-	if err := s.watchProgress.Record(campaignID, dropID, minutes, expiresAt, now); err != nil {
-		s.logger.Warn("保存观看进度失败", "campaign_id", campaignID, "drop_id", dropID, "error", err)
+	if err := s.watchProgress.Record(campaignID, dropID, minutes, expiresAt, now); err != nil && s.watchSaveWarning.allow(now) {
+		s.logger.Warn("保存观看进度失败，稍后重试", "campaign_id", campaignID, "drop_id", dropID, "error", err)
 	}
 }
 
@@ -217,10 +230,10 @@ func (s *Scheduler) pruneObservedProgress() {
 		return
 	}
 
-	removed, err := s.watchProgress.PruneExpired(s.nowUTC())
-	if err != nil {
-		s.logger.Warn("清理过期观看进度失败", "error", err)
-		return
+	now := s.nowUTC()
+	removed, err := s.watchProgress.PruneExpired(now)
+	if err != nil && s.watchSaveWarning.allow(now) {
+		s.logger.Warn("保存观看进度失败，稍后重试", "error", err)
 	}
 	if removed > 0 {
 		s.logger.Info("已清理过期观看进度", "removed_count", removed)

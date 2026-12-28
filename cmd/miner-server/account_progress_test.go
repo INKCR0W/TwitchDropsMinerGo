@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -12,7 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"twitchdropsminergo/internal/progress"
+	"twitchdropsminergo/internal/rewards"
 	"twitchdropsminergo/internal/runtime"
+	"twitchdropsminergo/internal/storage/storagetest"
 )
 
 type progressLogRecord struct {
@@ -191,5 +196,78 @@ func TestAccountProgressLogsFilesInUse(t *testing.T) {
 		if data, err := os.ReadFile(path); err != nil || !strings.Contains(string(data), campaignID) {
 			t.Errorf("日志中的路径 %q 应包含刚保存的 %s: err=%v", path, campaignID, err)
 		}
+	}
+}
+
+func openProgressFiles(t *testing.T, files runtime.ProgressFiles) accountProgressStores {
+	t.Helper()
+	reward, err := rewards.NewFileStore(files.RewardsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	watch, err := progress.NewFileStore(files.ProgressFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return accountProgressStores{rewards: reward, watch: watch}
+}
+
+func TestStoppedServiceSavesPendingProgress(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		rewardsRecover bool
+		wantReward     int
+		wantWarnings   int
+	}{
+		"全部恢复":      {rewardsRecover: true, wantReward: 4},
+		"奖励进度仍无法保存": {wantWarnings: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := t.TempDir()
+			files := runtime.ProgressFiles{
+				RewardsFile:  filepath.Join(directory, "rewards.json"),
+				ProgressFile: filepath.Join(directory, "progress.json"),
+			}
+			stores := openProgressFiles(t, files)
+			restoreRewards := storagetest.BlockSaves(t, files.RewardsFile)
+			restoreWatch := storagetest.BlockSaves(t, files.ProgressFile)
+			serviceErr := errors.New("service failed")
+			service := stubRunner{run: func(ctx context.Context) error {
+				<-ctx.Done()
+				now := time.Now()
+				_, rewardErr := stores.rewards.RecordPartialProgress("reward", "drop", 4, now, now.Add(time.Hour))
+				watchErr := stores.watch.Record("watch", "drop", 20, now.Add(time.Hour), now)
+				if rewardErr == nil || watchErr == nil {
+					t.Errorf("磁盘不可写时应返回错误: reward=%v watch=%v", rewardErr, watchErr)
+				}
+				restoreWatch()
+				if test.rewardsRecover {
+					restoreRewards()
+				}
+				return serviceErr
+			}}
+
+			var output bytes.Buffer
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			flusher := progressFlusher{service: service, stores: stores, logger: slog.New(slog.NewTextHandler(&output, nil))}
+			if err := flusher.Run(ctx); !errors.Is(err, serviceErr) {
+				t.Errorf("应返回服务自己的错误: %v", err)
+			}
+
+			saved := openProgressFiles(t, files)
+			if got := saved.rewards.Snapshot()["reward"].MinutesWatched; got != test.wantReward {
+				t.Errorf("磁盘上的奖励进度不匹配: got=%d want=%d", got, test.wantReward)
+			}
+			if entries := saved.watch.Snapshot(); len(entries) != 1 || entries[0].MinutesWatched != 20 {
+				t.Errorf("停机前记录的观看进度应写进磁盘: %v", entries)
+			}
+			if got := strings.Count(output.String(), "level=WARN"); got != test.wantWarnings {
+				t.Errorf("应有 %d 条保存失败警告: %s", test.wantWarnings, output.String())
+			}
+		})
 	}
 }

@@ -142,7 +142,7 @@ func saveJSONFile(path string, value any, replace func(tempPath, path string) er
 		return err
 	}
 
-	// 文件已发布，返回保存失败会使调用方回滚内存并与磁盘内容不一致
+	// 新内容已经写进主文件，返回错误会被调用方当成没有保存
 	if err := syncDirectory(directory); err != nil {
 		slog.Warn("JSON 文件已替换，目录同步失败，断电持久性未确认", "path", path, "directory", directory, "error", err)
 	}

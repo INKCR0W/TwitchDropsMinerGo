@@ -70,6 +70,7 @@ type AuthState interface {
 	Snapshot() auth.Snapshot
 }
 
+// RewardProgressStore 返回保存错误时改动仍须在内存中生效，由之后的调用补写
 type RewardProgressStore interface {
 	Snapshot() map[string]rewards.Progress
 	RecordProgress(campaignID string, dropID string, minutesWatched int, completed bool, now time.Time) (rewards.Progress, error)
@@ -78,6 +79,7 @@ type RewardProgressStore interface {
 	PruneExpired(now time.Time, gracePeriod time.Duration) (int, error)
 }
 
+// WatchProgressStore 返回保存错误时改动仍须在内存中生效，由之后的调用补写
 type WatchProgressStore interface {
 	Snapshot() []progress.Entry
 	Record(campaignID string, dropID string, minutesWatched int, expiresAt time.Time, now time.Time) error
@@ -150,6 +152,9 @@ type Scheduler struct {
 	maxChannels       int
 	mutationTimeout   time.Duration
 	rewardPruneGrace  time.Duration
+
+	rewardSaveWarning saveWarning
+	watchSaveWarning  saveWarning
 
 	mu                       sync.RWMutex
 	state                    State

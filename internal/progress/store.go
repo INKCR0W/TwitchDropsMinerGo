@@ -6,7 +6,6 @@ package progress
 
 import (
 	"fmt"
-	"maps"
 	"sort"
 	"strings"
 	"sync"
@@ -25,9 +24,10 @@ type Entry struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
+// FileStore 以内存为准，返回保存错误时改动仍然生效，由下一次 Record、PruneExpired 或 Flush 补写
 type FileStore struct {
 	mu         sync.Mutex
-	path       string
+	file       *storage.WriteBack
 	data       persisted
 	quarantine *storage.Quarantine
 }
@@ -50,7 +50,7 @@ func NewFileStore(path string) (*FileStore, error) {
 	if data.Entries == nil {
 		data.Entries = make(map[string]Entry)
 	}
-	return &FileStore{path: path, data: data, quarantine: quarantine}, nil
+	return &FileStore{file: storage.NewWriteBack(path), data: data, quarantine: quarantine}, nil
 }
 
 // Quarantine 返回打开时隔离的损坏文件，nil 表示数据正常加载
@@ -92,33 +92,22 @@ func (s *FileStore) Record(campaignID string, dropID string, minutesWatched int,
 	if expiresAt.IsZero() {
 		return fmt.Errorf("观看进度缺少到期时间")
 	}
-	if minutesWatched <= 0 {
-		return nil
-	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	key := entryKey(campaignID, dropID)
-	if current, exists := s.data.Entries[key]; exists && minutesWatched <= current.MinutesWatched {
-		return nil
+	if minutesWatched > s.data.Entries[key].MinutesWatched {
+		s.data.Entries[key] = Entry{
+			CampaignID:     campaignID,
+			DropID:         dropID,
+			MinutesWatched: minutesWatched,
+			ExpiresAt:      expiresAt.UTC(),
+			UpdatedAt:      now.UTC(),
+		}
+		s.file.MarkChanged()
 	}
-
-	previous := s.data.Entries
-	s.data.Entries = cloneEntries(previous)
-	s.data.Entries[key] = Entry{
-		CampaignID:     campaignID,
-		DropID:         dropID,
-		MinutesWatched: minutesWatched,
-		ExpiresAt:      expiresAt.UTC(),
-		UpdatedAt:      now.UTC(),
-	}
-
-	if err := storage.SaveJSONFile(s.path, s.data); err != nil {
-		s.data.Entries = previous
-		return fmt.Errorf("保存观看进度失败: %w", err)
-	}
-	return nil
+	return s.flushLocked()
 }
 
 func (s *FileStore) PruneExpired(now time.Time) (int, error) {
@@ -130,36 +119,35 @@ func (s *FileStore) PruneExpired(now time.Time) (int, error) {
 	defer s.mu.Unlock()
 
 	now = now.UTC()
-	kept := make(map[string]Entry, len(s.data.Entries))
+	removed := 0
 	for key, entry := range s.data.Entries {
 		if entry.ExpiresAt.IsZero() || !now.Before(entry.ExpiresAt) {
-			continue
+			delete(s.data.Entries, key)
+			removed++
 		}
-		kept[key] = entry
 	}
+	if removed > 0 {
+		s.file.MarkChanged()
+	}
+	return removed, s.flushLocked()
+}
 
-	removed := len(s.data.Entries) - len(kept)
-	if removed == 0 {
-		return 0, nil
-	}
+// Flush 补写之前保存失败的内容
+func (s *FileStore) Flush() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.flushLocked()
+}
 
-	previous := s.data.Entries
-	s.data.Entries = kept
-	if err := storage.SaveJSONFile(s.path, s.data); err != nil {
-		s.data.Entries = previous
-		return 0, fmt.Errorf("清理观看进度失败: %w", err)
+func (s *FileStore) flushLocked() error {
+	if err := s.file.Flush(s.data); err != nil {
+		return fmt.Errorf("保存观看进度失败: %w", err)
 	}
-	return removed, nil
+	return nil
 }
 
 func entryKey(campaignID string, dropID string) string {
 	return campaignID + "#" + dropID
-}
-
-func cloneEntries(source map[string]Entry) map[string]Entry {
-	cloned := make(map[string]Entry, len(source)+1)
-	maps.Copy(cloned, source)
-	return cloned
 }
 
 func defaultPersisted() persisted {

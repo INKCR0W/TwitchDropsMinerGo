@@ -170,39 +170,6 @@ func TestFileStoreRecordProgressDoesNotRegressMinutesOrCompletionTime(t *testing
 	}
 }
 
-func TestFileStoreRecordProgressRollsBackWhenSaveFails(t *testing.T) {
-	t.Parallel()
-
-	path := filepath.Join(t.TempDir(), "occupied", "reward-progress.json")
-	now := time.Date(2026, 5, 31, 13, 0, 0, 0, time.UTC)
-	store, err := NewFileStore(path)
-	if err != nil {
-		t.Fatalf("NewFileStore 返回错误: %v", err)
-	}
-	if _, err := store.RecordProgress("reward:campaign", "reward:drop", 1, false, now); err != nil {
-		t.Fatalf("首次写入进度失败: %v", err)
-	}
-
-	occupiedDir := filepath.Dir(path)
-	if err := os.Remove(path); err != nil {
-		t.Fatalf("删除进度文件失败: %v", err)
-	}
-	if err := os.Remove(occupiedDir); err != nil {
-		t.Fatalf("删除进度目录失败: %v", err)
-	}
-	if err := os.WriteFile(occupiedDir, []byte("not a directory"), 0o644); err != nil {
-		t.Fatalf("写入占位文件失败: %v", err)
-	}
-	if _, err := store.RecordProgress("reward:campaign", "reward:drop", 5, true, now.Add(time.Minute)); err == nil {
-		t.Fatal("进度目录被普通文件占用时写入应失败")
-	}
-
-	snapshot := store.Snapshot()
-	if got := snapshot["reward:campaign"]; got.MinutesWatched != 1 || !got.CompletedAt.IsZero() {
-		t.Fatalf("保存失败后内存状态应回滚: %#v", got)
-	}
-}
-
 func TestNewFileStoreRejectsEmptyPath(t *testing.T) {
 	t.Parallel()
 

@@ -52,9 +52,12 @@ func (s *Scheduler) syncRewardProgressToRefresher() {
 	if s == nil || s.rewardProgress == nil {
 		return
 	}
-	if removed, err := s.rewardProgress.PruneExpired(s.nowUTC(), s.rewardPruneGrace); err != nil {
-		s.logger.Warn("清理过期 reward campaign 完成状态失败", "error", err)
-	} else if removed > 0 {
+	now := s.nowUTC()
+	removed, err := s.rewardProgress.PruneExpired(now, s.rewardPruneGrace)
+	if err != nil && s.rewardSaveWarning.allow(now) {
+		s.logger.Warn("保存 reward campaign 进度失败，稍后重试", "error", err)
+	}
+	if removed > 0 {
 		s.logger.Info("已清理过期 reward campaign 完成状态", "removed_count", removed)
 	}
 	aware, ok := s.refresher.(rewardProgressAwareRefresher)

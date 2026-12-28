@@ -20,6 +20,21 @@ type accountProgressStores struct {
 	watch   *progress.FileStore
 }
 
+// progressFlusher 在调度服务退出、不再有新记录后补写进度，与调度服务共用停机时限
+type progressFlusher struct {
+	service runner
+	stores  accountProgressStores
+	logger  *slog.Logger
+}
+
+func (f progressFlusher) Run(ctx context.Context) error {
+	err := f.service.Run(ctx)
+	if flushErr := errors.Join(f.stores.rewards.Flush(), f.stores.watch.Flush()); flushErr != nil {
+		f.logger.Warn("停机前仍有进度没能保存，重启后会从上次保存的进度继续", "error", flushErr)
+	}
+	return err
+}
+
 // waitForAuthentication 重试到认证通过，只有需要重新登录或 ctx 结束时返回错误
 func waitForAuthentication(ctx context.Context, validate func(context.Context) error, application *app.App, logger *slog.Logger) error {
 	const retryDelay = scheduler.DefaultErrorRetryDelay

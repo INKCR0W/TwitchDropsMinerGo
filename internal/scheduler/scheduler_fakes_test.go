@@ -228,9 +228,6 @@ func (f *fakeRewardProgressStore) recordProgress(campaignID string, dropID strin
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	if f.err != nil {
-		return rewards.Progress{}, f.err
-	}
 	if f.progress == nil {
 		f.progress = make(map[string]rewards.Progress)
 	}
@@ -249,16 +246,13 @@ func (f *fakeRewardProgressStore) recordProgress(campaignID string, dropID strin
 	progress.UpdatedAt = now.UTC()
 	f.progress[campaignID] = progress
 	f.records = append(f.records, progress)
-	return progress, nil
+	return progress, f.err
 }
 
 func (f *fakeRewardProgressStore) PruneExpired(now time.Time, gracePeriod time.Duration) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	if f.err != nil {
-		return 0, f.err
-	}
 	if gracePeriod < 0 {
 		gracePeriod = 0
 	}
@@ -271,7 +265,7 @@ func (f *fakeRewardProgressStore) PruneExpired(now time.Time, gracePeriod time.D
 		delete(f.progress, campaignID)
 		removed++
 	}
-	return removed, nil
+	return removed, f.err
 }
 
 func (f *fakeRewardProgressStore) lastRecord() (rewards.Progress, bool) {

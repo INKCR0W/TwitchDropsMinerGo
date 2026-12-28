@@ -28,9 +28,10 @@ type Store interface {
 	PruneExpired(now time.Time, gracePeriod time.Duration) (int, error)
 }
 
+// FileStore 以内存为准，返回保存错误时改动仍然生效，由下一次记录、PruneExpired 或 Flush 补写
 type FileStore struct {
 	mu         sync.Mutex
-	path       string
+	file       *storage.WriteBack
 	data       persistedProgress
 	quarantine *storage.Quarantine
 }
@@ -50,7 +51,7 @@ func NewFileStore(path string) (*FileStore, error) {
 	if err != nil {
 		return nil, fmt.Errorf("加载 reward 进度失败: %w", err)
 	}
-	return &FileStore{path: path, data: normalizePersistedProgress(data), quarantine: quarantine}, nil
+	return &FileStore{file: storage.NewWriteBack(path), data: normalizePersistedProgress(data), quarantine: quarantine}, nil
 }
 
 // Quarantine 返回打开时隔离的损坏文件，nil 表示数据正常加载
@@ -104,12 +105,6 @@ func (s *FileStore) recordProgress(campaignID string, dropID string, minutesWatc
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.data.Progress == nil {
-		s.data.Progress = make(map[string]Progress)
-	}
-
-	previous := s.data
-	previous.Progress = cloneProgressMap(s.data.Progress)
 	current := s.data.Progress[campaignID]
 	if current.CampaignID == "" {
 		current.CampaignID = campaignID
@@ -126,12 +121,8 @@ func (s *FileStore) recordProgress(campaignID string, dropID string, minutesWatc
 	}
 	current.UpdatedAt = now
 	s.data.Progress[campaignID] = current
-
-	if err := storage.SaveJSONFile(s.path, s.data); err != nil {
-		s.data = previous
-		return Progress{}, fmt.Errorf("保存 reward 进度失败: %w", err)
-	}
-	return current, nil
+	s.file.MarkChanged()
+	return current, s.flushLocked()
 }
 
 func (s *FileStore) PruneExpired(now time.Time, gracePeriod time.Duration) (int, error) {
@@ -146,12 +137,6 @@ func (s *FileStore) PruneExpired(now time.Time, gracePeriod time.Duration) (int,
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if len(s.data.Progress) == 0 {
-		return 0, nil
-	}
-
-	previous := s.data
-	previous.Progress = cloneProgressMap(s.data.Progress)
 	removed := 0
 	for campaignID, progress := range s.data.Progress {
 		deadline := progress.ExpiresAt
@@ -164,15 +149,24 @@ func (s *FileStore) PruneExpired(now time.Time, gracePeriod time.Duration) (int,
 		delete(s.data.Progress, campaignID)
 		removed++
 	}
-	if removed == 0 {
-		return 0, nil
+	if removed > 0 {
+		s.file.MarkChanged()
 	}
+	return removed, s.flushLocked()
+}
 
-	if err := storage.SaveJSONFile(s.path, s.data); err != nil {
-		s.data = previous
-		return 0, fmt.Errorf("保存 reward 进度失败: %w", err)
+// Flush 补写之前保存失败的内容
+func (s *FileStore) Flush() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.flushLocked()
+}
+
+func (s *FileStore) flushLocked() error {
+	if err := s.file.Flush(s.data); err != nil {
+		return fmt.Errorf("保存 reward 进度失败: %w", err)
 	}
-	return removed, nil
+	return nil
 }
 
 func CompletedCampaignIDs(progress map[string]Progress) map[string]struct{} {
