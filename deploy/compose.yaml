@@ -7,6 +7,7 @@ services:
       TZ: Asia/Shanghai
     volumes:
       - ./runtime:/data
-    # Linux 上如需宿主机用户直接读 0600 的日志文件,
-    # 先 mkdir -p runtime 再取消注释:
+    # Linux 上容器默认以 root 运行，runtime 里的配置和日志要用 sudo 查看、编辑
+    # 想用普通用户编辑，先停止容器，在本文件所在目录执行 mkdir -p runtime && sudo chown -R "$(id -u):$(id -g)" runtime
+    # 再取消下一行的注释，换成 id -u 和 id -g 输出的数字，最后用 docker compose up -d 启动（start 和 restart 不会生效）
     # user: "1000:1000"

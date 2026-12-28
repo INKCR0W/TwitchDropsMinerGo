@@ -28,19 +28,32 @@ docker compose logs -f miner
 
 登录链接可在自己的电脑或手机上打开。换账号时先执行 `docker compose stop miner`，再重复登录和启动命令。
 
+Linux 上容器默认以 root 运行，`runtime/` 里的配置和日志要用 `sudo` 查看、编辑。想用普通用户编辑：
+
+1. 停止容器，在 `compose.yaml` 所在目录执行 `mkdir -p runtime && sudo chown -R "$(id -u):$(id -g)" runtime`
+2. 取消 `compose.yaml` 里 `user` 一行的注释，换成 `id -u` 和 `id -g` 输出的数字
+3. 用 `docker compose up -d` 启动；改过 `compose.yaml` 后用 `start` 或 `restart` 启动不会生效
+
 镜像默认使用正式版 `latest`，main 最新构建使用 `edge`。更新：`docker compose pull && docker compose up -d`。容器默认不自动重启。
 
 ## 配置
 
-配置文件 `runtime/settings.json` 自动生成，修改后重启生效；格式写错时程序会指出位置并退出，不改动该文件。默认只挂 `priority` 中的游戏，**需要先填入游戏名**，或修改 `priority_mode`。
+配置文件 `runtime/settings.json` 自动生成，修改后重启生效，Docker 用 `docker compose restart miner`；格式写错时程序会指出位置并退出，不改动该文件。默认只挂 `priority` 中的游戏，**需要先填入游戏名**，或修改 `priority_mode`。
 
 | 字段 | 说明 |
 |---|---|
 | `priority` | 优先游戏名，按列表排序 |
 | `exclude` | 排除的游戏 |
-| `priority_mode` | `priority_only` 只挂优先列表；`ending_soonest` 即将结束优先；`low_availability_first` 可用频道少的优先；`smart_balance` 智能排序 |
+| `priority_mode` | 挂哪些游戏、按什么顺序，见下方 |
 | `enable_badges_emotes` | 是否参与徽章、表情活动，默认 `false` |
 | `proxy` | 代理地址，如 `http://127.0.0.1:7890` |
+
+`priority_mode` 的取值，后三种也会挂优先列表以外的游戏，优先列表在前：
+
+- `priority_only`：只挂优先列表
+- `ending_soonest`：先结束的优先
+- `low_availability_first`：时间最紧的优先（剩余时间 ÷ 还需观看时长，越小越先）
+- `smart_balance`：优先列表内部也按时间紧张程度排，时间充裕时让快来不及的其他游戏插队
 
 运行数据保存在 `runtime/`，Docker 中挂载到 `/data`。可用 `-runtime-dir` 更换目录。登录回调地址和 `state/cookies.json` 含凭据，请勿公开。
 
