@@ -153,6 +153,14 @@ func TestSettingsCloneCopiesSlices(t *testing.T) {
 	}
 }
 
+func TestZeroSettingsIsZero(t *testing.T) {
+	t.Parallel()
+
+	if !(Settings{}).IsZero() {
+		t.Fatal("全零配置 IsZero 应为 true")
+	}
+}
+
 func TestSettingsSanitizedRemovesProxyCredentials(t *testing.T) {
 	t.Parallel()
 
