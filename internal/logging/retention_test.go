@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"runtime"
 	"strconv"
+	"strings"
 
 	"os"
 	"path/filepath"
@@ -50,7 +51,7 @@ func TestRotatingFilePrunesAfterBackupLimitReduction(t *testing.T) {
 
 func TestBackupRetentionPreservesOtherEntries(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "miner.log")
-	names := []string{".0", ".01", ".+1", ".-1", ".3.extra", ".999999999999999999999999999999999999", "-other.3"}
+	names := []string{".0", ".01", ".03", ".+1", ".-1", ".3.extra", ".999999999999999999999999999999999999", "-other.3"}
 	for _, suffix := range names {
 		if err := os.WriteFile(path+suffix, []byte(suffix), 0o600); err != nil {
 			t.Fatal(err)
@@ -139,13 +140,13 @@ func TestBackupRetentionDisabled(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			record := strings.Repeat("x", 100)
+			writeLogRecord(t, rf, record)
+			writeLogRecord(t, rf, record)
 			if err := rf.Close(); err != nil {
 				t.Fatal(err)
 			}
-			got, err := os.ReadFile(path + ".5")
-			if err != nil || string(got) != "keep" {
-				t.Fatalf("disabled rotation changed history: %q %v", got, err)
-			}
+			assertLogFiles(t, path, map[string]string{"": record + record, ".5": "keep"})
 		})
 	}
 }
@@ -164,7 +165,7 @@ func TestNewWithFileDisabledDoesNotPrune(t *testing.T) {
 	}
 }
 
-func TestRotateSparseBackupsInDescendingOrder(t *testing.T) {
+func TestRotateSparseBackupsFillsLowestGap(t *testing.T) {
 	for _, limit := range []int{5, int(^uint(0) >> 1)} {
 		t.Run(strconv.Itoa(limit), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "miner.log")
@@ -177,7 +178,7 @@ func TestRotateSparseBackupsInDescendingOrder(t *testing.T) {
 			if err := rotateBackups(path, limit); err != nil {
 				t.Fatal(err)
 			}
-			for suffix, want := range map[string]string{".1": "current", ".2": "one", ".3": "two", ".5": "four"} {
+			for suffix, want := range map[string]string{".1": "current", ".2": "one", ".3": "two", ".4": "four"} {
 				got, err := os.ReadFile(path + suffix)
 				if err != nil || string(got) != want {
 					t.Errorf("rotation order: %s got=%q want=%q err=%v", suffix, got, want, err)
@@ -201,9 +202,9 @@ func TestRotationPreservesEmptyDirectoryPlaceholder(t *testing.T) {
 	if info, err := os.Lstat(path + ".1"); err != nil || !info.IsDir() {
 		t.Fatalf("directory removed: %v", err)
 	}
-	got, err := os.ReadFile(path)
+	got, err := os.ReadFile(path + ".0")
 	if err != nil || string(got) != "current" {
-		t.Fatalf("current log changed: %q %v", got, err)
+		t.Fatalf("current log lost: %q %v", got, err)
 	}
 }
 

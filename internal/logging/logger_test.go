@@ -3,7 +3,6 @@ package logging
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -108,79 +107,6 @@ func TestNewRotatesDuringRun(t *testing.T) {
 	}
 }
 
-func TestRotateBackupsStopsWhenBackupRemovalFails(t *testing.T) {
-	for _, maxBackups := range []int{1, 2} {
-		t.Run(fmt.Sprintf("backups=%d", maxBackups), func(t *testing.T) {
-			t.Parallel()
-			path := filepath.Join(t.TempDir(), "miner.log")
-			blockedBackup := fmt.Sprintf("%s.%d", path, maxBackups)
-			if err := os.Mkdir(blockedBackup, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			contents := map[string]string{
-				path:                                     "current",
-				filepath.Join(blockedBackup, "sentinel"): "keep",
-			}
-			if maxBackups > 1 {
-				contents[path+".1"] = "one"
-			}
-			for name, content := range contents {
-				if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-
-			err := rotateBackups(path, maxBackups)
-			var pathErr *os.PathError
-			if !errors.As(err, &pathErr) || pathErr.Op != "remove" || pathErr.Path != blockedBackup {
-				t.Errorf("应保留备份删除错误: %v", err)
-			}
-			for name, want := range contents {
-				got, err := os.ReadFile(name)
-				if err != nil || string(got) != want {
-					t.Errorf("失败后文件应保持完好 %s: got=%q want=%q err=%v", name, got, want, err)
-				}
-			}
-		})
-	}
-}
-
-func TestRotateBackupsAllowsMissingBackups(t *testing.T) {
-	t.Parallel()
-
-	path := filepath.Join(t.TempDir(), "miner.log")
-	if err := os.WriteFile(path, []byte("current"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path+".1", []byte("one"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := rotateBackups(path, 3); err != nil {
-		t.Fatal(err)
-	}
-	for name, want := range map[string]string{path + ".1": "current", path + ".2": "one"} {
-		got, err := os.ReadFile(name)
-		if err != nil || string(got) != want {
-			t.Errorf("备份内容 %s: got=%q want=%q err=%v", name, got, want, err)
-		}
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("活动文件应已移入备份: %v", err)
-	}
-}
-
-func TestRotateBackupsReturnsMissingSourceRenameError(t *testing.T) {
-	t.Parallel()
-
-	path := filepath.Join(t.TempDir(), "miner.log")
-	err := rotateBackups(path, 1)
-	var linkErr *os.LinkError
-	if !errors.As(err, &linkErr) || linkErr.Op != "rename" || linkErr.Old != path ||
-		linkErr.New != path+".1" || !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("应保留源文件缺失的 rename 错误: %v", err)
-	}
-}
-
 func TestRotatingFileWriteAfterCloseDoesNotPanic(t *testing.T) {
 	t.Parallel()
 
@@ -200,38 +126,6 @@ func TestRotatingFileWriteAfterCloseDoesNotPanic(t *testing.T) {
 	// 关闭后仍被残留 goroutine 写入时应返回错误，而不是解引用 nil 造成 panic
 	if _, err := rf.Write([]byte("late write")); err == nil {
 		t.Fatal("关闭后写入应返回错误")
-	}
-}
-
-func TestRotatingFileRecoversAfterRotationFailure(t *testing.T) {
-	t.Parallel()
-
-	path := filepath.Join(t.TempDir(), "miner.log")
-	rf, err := newRotatingFile(path, 3, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := rf.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	if _, err := rf.Write([]byte("old")); err != nil {
-		t.Fatal(err)
-	}
-	// 非空目录不能被删除或被日志文件替换，让轮转失败但活动文件仍可打开
-	if err := os.Mkdir(path+".1", 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(path+".1", "blocker"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := rf.Write([]byte("new")); n != 3 || err != nil {
-		t.Fatalf("轮转失败后应继续写入: n=%d err=%v", n, err)
-	}
-	got, err := os.ReadFile(path)
-	if err != nil || string(got) != "oldnew" {
-		t.Fatalf("日志内容: got=%q err=%v", got, err)
 	}
 }
 

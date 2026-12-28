@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -15,21 +16,7 @@ func TestBackupPruningPropagatesWindowsRemovalFailure(t *testing.T) {
 	if err := os.WriteFile(backup, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	name, err := windows.UTF16PtrFromString(backup)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// 禁止删除共享，以真实文件句柄稳定触发备份清理失败
-	handle, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
-		nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := windows.CloseHandle(handle); err != nil {
-			t.Error(err)
-		}
-	})
+	openShared(t, backup, shareWithoutDelete)
 	rf, err := newRotatingFile(path, 100, 2)
 	if rf != nil {
 		if closeErr := rf.Close(); closeErr != nil {
@@ -47,4 +34,27 @@ func TestBackupPruningPropagatesWindowsRemovalFailure(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("startup continued after failed cleanup: %v", err)
 	}
+}
+
+// shareWithoutDelete 使文件在句柄关闭前无法改名或删除
+const shareWithoutDelete = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE
+
+func openShared(t *testing.T, path string, shareMode uint32) (closeHandle func()) {
+	t.Helper()
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ, shareMode,
+		nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeHandle = sync.OnceFunc(func() {
+		if err := windows.CloseHandle(handle); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Cleanup(closeHandle)
+	return closeHandle
 }
