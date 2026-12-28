@@ -103,15 +103,7 @@ func run(args []string) int {
 		return runSessionImport(ctx, layout, settings, logger, options.ImportSession, os.Stdin, os.Stdout)
 	}
 
-	switch outcome, err := config.EnsureFile(layout.SettingsFile, settings); {
-	case err != nil:
-		logger.Warn("更新配置文件失败,沿用内存配置继续", "error", err)
-	case outcome == config.EnsureCreated:
-		logger.Info("已创建配置文件")
-	case outcome == config.EnsureUpdated:
-		logger.Info("配置文件已更新为当前版本的格式")
-	}
-
+	syncSettingsFile(logger, layout.SettingsFile, settings)
 	clearPendingLogin(logger, layout.PendingLoginFile)()
 
 	stateStore := storage.NewJSONFile(layout.StateFile, app.DefaultRuntimeState())

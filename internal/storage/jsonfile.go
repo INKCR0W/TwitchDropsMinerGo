@@ -31,15 +31,10 @@ func (f *JSONFile[T]) Save(value T) error {
 	return SaveJSONFile(f.path, value)
 }
 
-// LoadJSONFile 把文件内容叠加到默认值的独立 JSON 快照,失败时用新快照尝试备份
-// defaults 必须支持 JSON 往返,快照遵循其 JSON 编解码语义
+// LoadJSONFile 读取程序自有文件，把内容叠加到默认值的独立 JSON 快照，失败时用新快照尝试 .bak
+// defaults 必须支持 JSON 往返，快照遵循其 JSON 编解码语义
 func LoadJSONFile[T any](path string, defaults T) (T, error) {
-	defaultData, err := json.Marshal(defaults)
-	if err != nil {
-		var zero T
-		return zero, fmt.Errorf("序列化 JSON 默认值失败: %w", err)
-	}
-	value, err := decodeJSONDefaults[T](defaultData)
+	value, err := snapshotDefaults(defaults)
 	if err != nil {
 		return value, err
 	}
@@ -69,7 +64,7 @@ func LoadJSONFile[T any](path string, defaults T) (T, error) {
 		if backupErr != nil {
 			return zero, errors.Join(parseErr, fmt.Errorf("读取 JSON 备份失败: %w", backupErr))
 		}
-		value, backupErr = decodeJSONDefaults[T](defaultData)
+		value, backupErr = snapshotDefaults(defaults)
 		if backupErr != nil {
 			return value, backupErr
 		}
@@ -82,10 +77,13 @@ func LoadJSONFile[T any](path string, defaults T) (T, error) {
 	return value, nil
 }
 
-func decodeJSONDefaults[T any](data []byte) (T, error) {
-	var value T
+func snapshotDefaults[T any](defaults T) (T, error) {
+	var value, zero T
+	data, err := json.Marshal(defaults)
+	if err != nil {
+		return zero, fmt.Errorf("序列化 JSON 默认值失败: %w", err)
+	}
 	if err := json.Unmarshal(data, &value); err != nil {
-		var zero T
 		return zero, fmt.Errorf("解析 JSON 默认值失败: %w", err)
 	}
 	return value, nil
@@ -99,12 +97,13 @@ func MarshalJSONFile(value any) ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
-// SaveJSONFile 成功表示新 JSON 已替换主文件；目录同步失败会记录警告，断电持久性仍未确认
+// SaveJSONFile 保存程序自有文件，替换期间用 .bak 保留旧内容
+// 成功表示新 JSON 已替换主文件；目录同步失败会记录警告，断电持久性仍未确认
 func SaveJSONFile(path string, value any) error {
-	return saveJSONFile(path, value, syncDir)
+	return saveJSONFile(path, value, replaceWithBackup, syncDir)
 }
 
-func saveJSONFile(path string, value any, syncDirectory func(string) error) error {
+func saveJSONFile(path string, value any, replace func(tempPath, path string) error, syncDirectory func(string) error) error {
 	directory := filepath.Dir(path)
 	if err := os.MkdirAll(directory, 0o755); err != nil {
 		return fmt.Errorf("创建目录失败: %w", err)
@@ -139,6 +138,19 @@ func saveJSONFile(path string, value any, syncDirectory func(string) error) erro
 		return fmt.Errorf("关闭临时文件失败: %w", err)
 	}
 
+	if err := replace(tempPath, path); err != nil {
+		return err
+	}
+
+	// 文件已发布，返回保存失败会使调用方回滚内存并与磁盘内容不一致
+	if err := syncDirectory(directory); err != nil {
+		slog.Warn("JSON 文件已替换，目录同步失败，断电持久性未确认", "path", path, "directory", directory, "error", err)
+	}
+
+	return nil
+}
+
+func replaceWithBackup(tempPath, path string) error {
 	backupPath := backupPathFor(path)
 	if err := rotateToBackup(path, backupPath); err != nil {
 		return err
@@ -151,18 +163,18 @@ func saveJSONFile(path string, value any, syncDirectory func(string) error) erro
 	if err := os.Remove(backupPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("清理备份文件失败: %w", err)
 	}
+	return nil
+}
 
-	// 文件已发布，返回保存失败会使调用方回滚内存并与磁盘内容不一致
-	if err := syncDirectory(directory); err != nil {
-		slog.Warn("JSON 文件已替换，目录同步失败，断电持久性未确认", "path", path, "directory", directory, "error", err)
+func replaceDirectly(tempPath, path string) error {
+	if err := os.Rename(tempPath, path); err != nil {
+		return fmt.Errorf("替换 JSON 文件失败: %w", err)
 	}
-
 	return nil
 }
 
 func replaceFromTemp(tempPath, path, backupPath string) error {
-	if err := os.Rename(tempPath, path); err != nil {
-		replaceErr := fmt.Errorf("替换 JSON 文件失败: %w", err)
+	if replaceErr := replaceDirectly(tempPath, path); replaceErr != nil {
 		if restoreErr := restoreFromBackup(path, backupPath); restoreErr != nil {
 			return errors.Join(replaceErr, fmt.Errorf("恢复 JSON 备份失败: %w", restoreErr))
 		}

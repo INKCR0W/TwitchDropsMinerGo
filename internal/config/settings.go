@@ -115,8 +115,11 @@ func (f *FileStore) Save(settings Settings) error {
 }
 
 func Load(path string) (Settings, error) {
-	settings, err := storage.LoadJSONFile(path, DefaultSettings())
+	settings, err := storage.LoadUserFile(path, DefaultSettings())
 	if err != nil {
+		if backup := BackupBeside(path); backup != "" {
+			return Settings{}, fmt.Errorf("读取配置文件失败: %w（旁边有备份 %q，程序不会使用它）", err, backup)
+		}
 		return Settings{}, fmt.Errorf("读取配置文件失败: %w", err)
 	}
 
@@ -135,13 +138,22 @@ func Save(path string, settings Settings) error {
 }
 
 func writeSettings(path string, settings Settings) error {
-	if err := storage.SaveJSONFile(path, settings); err != nil {
+	if err := storage.SaveUserFile(path, settings); err != nil {
 		return fmt.Errorf("写入配置文件失败: %w", err)
 	}
 
 	_ = secure.HardenFile(path)
 
 	return nil
+}
+
+// BackupBeside 返回配置文件旁 .bak 的路径，没有时为空；它属于用户，只用于提示，不读取也不改动
+func BackupBeside(path string) string {
+	backup := path + ".bak"
+	if _, err := os.Stat(backup); err != nil {
+		return ""
+	}
+	return backup
 }
 
 type EnsureOutcome int

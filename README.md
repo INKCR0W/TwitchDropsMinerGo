@@ -32,7 +32,7 @@ docker compose logs -f miner
 
 ## 配置
 
-配置文件 `runtime/settings.json` 自动生成，修改后重启生效。默认只挂 `priority` 中的游戏，**需要先填入游戏名**，或修改 `priority_mode`。
+配置文件 `runtime/settings.json` 自动生成，修改后重启生效；格式写错时程序会指出位置并退出，不改动该文件。默认只挂 `priority` 中的游戏，**需要先填入游戏名**，或修改 `priority_mode`。
 
 | 字段 | 说明 |
 |---|---|

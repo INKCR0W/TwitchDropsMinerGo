@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -114,5 +117,85 @@ func TestEnsureFileDropsObsoleteKeys(t *testing.T) {
 	}
 	if bytes.Contains(data, []byte("obsolete_key")) {
 		t.Fatalf("废弃键应被移除:\n%s", data)
+	}
+}
+
+func TestLoadReportsBrokenFileInsteadOfUsingBackup(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, content string
+		want          []string
+	}{
+		{"多余逗号", "{\n  \"priority\": [\"New Game\",]\n}", []string{"第 2 行第 27 列"}},
+		{"类型错误", "{\n  \"log\": {\n    \"max_backups\": \"3\"\n  }\n}", []string{"第 3 行第 22 列", "log.max_backups", "string", "int"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			path := filepath.Join(t.TempDir(), "settings.json")
+			content, backup := []byte(tc.content), []byte(`{"priority":["Old Game"]}`)
+			writeFiles(t, map[string][]byte{path: content, path + ".bak": backup})
+
+			_, err := Load(path)
+			if err == nil {
+				t.Fatal("配置写错时应返回错误，不应改用备份")
+			}
+			for _, want := range append(tc.want, strconv.Quote(path), strconv.Quote(path+".bak")) {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("错误应包含 %q: %v", want, err)
+				}
+			}
+			assertContent(t, path, content)
+			assertContent(t, path+".bak", backup)
+		})
+	}
+}
+
+func TestLoadOmitsBackupHintWithoutBackup(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "settings.json")
+	writeFiles(t, map[string][]byte{path: []byte("{")})
+	if _, err := Load(path); err == nil || strings.Contains(err.Error(), ".bak") {
+		t.Fatalf("没有备份时不应提到备份: %v", err)
+	}
+}
+
+func TestMissingFileIsCreatedWithDefaultsBesideBackup(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "settings.json")
+	backup := []byte(`{"priority":["Old Game"]}`)
+	writeFiles(t, map[string][]byte{path + ".bak": backup})
+
+	loaded, err := Load(path)
+	if err != nil || !reflect.DeepEqual(loaded, DefaultSettings()) {
+		t.Fatalf("主文件缺失时应使用默认值, settings=%#v err=%v", loaded, err)
+	}
+	outcome, err := EnsureFile(path, loaded)
+	if err != nil || outcome != EnsureCreated {
+		t.Fatalf("主文件缺失时应创建, outcome=%d err=%v", outcome, err)
+	}
+	assertContent(t, path+".bak", backup)
+}
+
+func writeFiles(t *testing.T, files map[string][]byte) {
+	t.Helper()
+	for path, content := range files {
+		if err := os.WriteFile(path, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func assertContent(t *testing.T, path string, want []byte) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("文件应保留: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("%s 内容应保持不变:\n实际=%q\n期望=%q", path, got, want)
 	}
 }
