@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"twitchdropsminergo/internal/config"
@@ -97,8 +98,8 @@ func TestCheckWatchStallAvoidsStalledChannelAndSwitches(t *testing.T) {
 
 	scheduler.checkWatchStall(channel.ID, true)
 
-	if scheduler.State() != StateChannelSwitch {
-		t.Fatalf("长时间无进度后应请求切台: %s", scheduler.State())
+	if requested := requestedStep(scheduler); requested != StateChannelSwitch {
+		t.Fatalf("长时间无进度后应请求切台: %s", requested)
 	}
 	if !scheduler.channelStalled(channel.ID, now) {
 		t.Fatal("卡住频道应被标记为回避")
@@ -117,12 +118,32 @@ func TestCheckWatchStallLeavesAdvancingChannelAlone(t *testing.T) {
 
 	scheduler.checkWatchStall(channel.ID, true)
 
-	if scheduler.State() != StateIdle {
-		t.Fatalf("仍在推进的频道不应触发切台: %s", scheduler.State())
+	if requested := requestedStep(scheduler); requested != noStep {
+		t.Fatalf("仍在推进的频道不应触发切台: %s", requested)
 	}
 	if scheduler.channelStalled(channel.ID, now) {
 		t.Fatal("未卡住的频道不应被回避")
 	}
+}
+
+func TestExhaustedChannelRefreshesWithoutBeingStalled(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		scheduler, channel := newStallScheduler(t, time.Now())
+		scheduler.now = time.Now
+		scheduler.snapshot.Drops["campaign-stall-drop"].RealCurrentMinutes = 30
+		scheduler.lastAdvanceAt = time.Now().Add(-11 * time.Minute)
+
+		ctx, cancel := context.WithTimeout(t.Context(), DefaultWatchInterval)
+		defer cancel()
+		scheduler.wg.Add(1)
+		scheduler.watchLoop(ctx)
+
+		requested, stalled := requestedStep(scheduler), scheduler.channelStalled(channel.ID, time.Now())
+		if requested != StateInventoryFetch || stalled {
+			t.Fatalf("频道无可推进的活动时应请求刷新，不应被回避: requested=%q stalled=%t", requested, stalled)
+		}
+	})
 }
 
 func TestChannelStalledExpiresAfterCooldown(t *testing.T) {
@@ -194,8 +215,8 @@ func TestBumpLocalTimedRewardResetsStallClock(t *testing.T) {
 
 	scheduler.checkWatchStall(channel.ID, true)
 
-	if scheduler.State() != StateIdle {
-		t.Fatalf("本地计时的 reward 活动在本地推进后不应被判卡住: %s", scheduler.State())
+	if requested := requestedStep(scheduler); requested != noStep {
+		t.Fatalf("本地计时的 reward 活动在本地推进后不应被判卡住: %s", requested)
 	}
 	if scheduler.channelStalled(channel.ID, now) {
 		t.Fatal("本地推进的频道不应被回避")
@@ -215,8 +236,8 @@ func TestNormalLocalBumpDoesNotDisarmStall(t *testing.T) {
 
 	scheduler.checkWatchStall(channel.ID, true)
 
-	if scheduler.State() != StateChannelSwitch {
-		t.Fatalf("普通活动的本地估算不是服务器进度, 不应阻止卡住判定: %s", scheduler.State())
+	if requested := requestedStep(scheduler); requested != StateChannelSwitch {
+		t.Fatalf("普通活动的本地估算不是服务器进度, 不应阻止卡住判定: %s", requested)
 	}
 }
 
@@ -229,16 +250,16 @@ func TestCheckWatchStallResetsClockOnWatchSendFailure(t *testing.T) {
 
 	scheduler.checkWatchStall(channel.ID, false)
 
-	if scheduler.State() != StateIdle {
-		t.Fatalf("发送 watch 失败时不应把本地掉线判为频道卡住: %s", scheduler.State())
+	if requested := requestedStep(scheduler); requested != noStep {
+		t.Fatalf("发送 watch 失败时不应把本地掉线判为频道卡住: %s", requested)
 	}
 	if scheduler.channelStalled(channel.ID, now) {
 		t.Fatal("发送失败不应回避频道")
 	}
 	// 计时已被重置, 恢复后的第一轮成功发送不应立刻误判
 	scheduler.checkWatchStall(channel.ID, true)
-	if scheduler.State() != StateIdle {
-		t.Fatalf("发送失败重置计时后, 恢复的第一轮不应立刻切台: %s", scheduler.State())
+	if requested := requestedStep(scheduler); requested != noStep {
+		t.Fatalf("发送失败重置计时后, 恢复的第一轮不应立刻切台: %s", requested)
 	}
 }
 
@@ -251,8 +272,8 @@ func TestCheckWatchStallIgnoresNonWatchedChannel(t *testing.T) {
 
 	scheduler.checkWatchStall(channel.ID+999, true)
 
-	if scheduler.State() != StateIdle {
-		t.Fatalf("非当前观看频道不应触发切台: %s", scheduler.State())
+	if requested := requestedStep(scheduler); requested != noStep {
+		t.Fatalf("非当前观看频道不应触发切台: %s", requested)
 	}
 	if scheduler.channelStalled(channel.ID, now) {
 		t.Fatal("非当前观看频道不应被回避")
@@ -269,8 +290,8 @@ func TestCheckWatchStallDisabledWhenThresholdZero(t *testing.T) {
 
 	scheduler.checkWatchStall(channel.ID, true)
 
-	if scheduler.State() != StateIdle {
-		t.Fatalf("阈值为 0(禁用)时不应切台: %s", scheduler.State())
+	if requested := requestedStep(scheduler); requested != noStep {
+		t.Fatalf("阈值为 0(禁用)时不应切台: %s", requested)
 	}
 	if scheduler.channelStalled(channel.ID, now) {
 		t.Fatal("禁用时不应回避任何频道")

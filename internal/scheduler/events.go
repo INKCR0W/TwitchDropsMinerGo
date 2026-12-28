@@ -47,7 +47,7 @@ func (s *Scheduler) handleNotificationEvent(ctx context.Context, event pubsub.Ev
 	notification := message.Data.Notification
 	switch notification.Type {
 	case "user_drop_reward_reminder_notification", "quests_viewer_reward_campaign_earned_emote":
-		s.ChangeState(StateInventoryFetch)
+		s.requestStep(StateInventoryFetch)
 		if strings.TrimSpace(notification.ID) == "" {
 			s.logger.Warn("奖励通知缺少 id，跳过删除", "type", notification.Type)
 			return nil
@@ -60,7 +60,7 @@ func (s *Scheduler) handleNotificationEvent(ctx context.Context, event pubsub.Ev
 	return nil
 }
 
-func (s *Scheduler) onChannelChange(before, after domain.Channel) {
+func (s *Scheduler) onChannelChange(_, after domain.Channel) {
 	if s == nil || after.ID <= 0 {
 		return
 	}
@@ -69,37 +69,12 @@ func (s *Scheduler) onChannelChange(before, after domain.Channel) {
 	if _, exists := s.channels[after.ID]; exists {
 		s.channels[after.ID] = cloneChannel(after)
 	}
-	watchingChannelID := s.watchingChannelID
-	state := s.state
+	watching := s.watchingChannelID == after.ID
 	s.mu.Unlock()
 
-	if state == StateInventoryFetch || state == StateGamesUpdate || state == StateChannelsCleanup || state == StateChannelsFetch || state == StateExit {
-		return
-	}
-
-	if state == StateIdle {
-		if after.Online() && s.canWatch(after) {
-			s.ChangeState(StateChannelSwitch)
-		}
-		return
-	}
-
-	if !before.Online() {
-		if after.Online() && s.canWatch(after) && s.shouldSwitch(after) {
-			s.watch(after.ID)
-		}
-		return
-	}
-
-	if watchingChannelID != 0 && watchingChannelID == after.ID {
-		if !s.canWatch(after) {
-			s.ChangeState(StateChannelSwitch)
-		}
-		return
-	}
-
-	if after.Online() && s.canWatch(after) && s.shouldSwitch(after) {
-		s.watch(after.ID)
+	// 主循环可能正按变化前的状态准备停看，所以正在看的频道一有变化就重新选
+	if watching || (s.canWatch(after) && s.shouldSwitch(after)) {
+		s.requestStep(StateChannelSwitch)
 	}
 }
 

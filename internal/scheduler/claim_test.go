@@ -24,15 +24,7 @@ func runClaimScheduler(t *testing.T, backend *claimBackend) (*Scheduler, *logBuf
 		gqlClient: backend,
 		now:       time.Now,
 	})
-	done := make(chan error, 1)
-	go func() { done <- scheduler.Run(t.Context()) }()
-	t.Cleanup(func() {
-		if err := <-done; err != nil {
-			t.Errorf("Run 返回错误: %v", err)
-		}
-	})
-	synctest.Wait()
-	return scheduler, logs
+	return startScheduler(t, scheduler), logs
 }
 
 func advanceClock(elapsed time.Duration) {
@@ -259,9 +251,9 @@ func TestPushedDropClaimReturnsWhenRequestStalls(t *testing.T) {
 	for stalledOperation, test := range map[string]struct {
 		wantElapsed time.Duration
 		wantErr     error
-		wantState   State
+		wantRequest State
 	}{
-		"DropsPage_ClaimDropRewards": {30 * time.Second, context.DeadlineExceeded, StateIdle},
+		"DropsPage_ClaimDropRewards": {30 * time.Second, context.DeadlineExceeded, noStep},
 		"DropCurrentSessionContext":  {4*time.Second + DefaultWatchInterval, nil, StateInventoryFetch},
 	} {
 		t.Run(stalledOperation, func(t *testing.T) {
@@ -285,8 +277,8 @@ func TestPushedDropClaimReturnsWhenRequestStalls(t *testing.T) {
 				if elapsed := time.Since(startedAt); elapsed != test.wantElapsed || !errors.Is(err, test.wantErr) {
 					t.Fatalf("请求卡住时应到时返回: elapsed=%s want=%s err=%v", elapsed, test.wantElapsed, err)
 				}
-				if state := scheduler.State(); state != test.wantState {
-					t.Fatalf("状态不匹配: got=%s want=%s", state, test.wantState)
+				if requested := requestedStep(scheduler); requested != test.wantRequest {
+					t.Fatalf("请求的步骤不匹配: got=%q want=%q", requested, test.wantRequest)
 				}
 			})
 		})

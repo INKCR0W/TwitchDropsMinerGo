@@ -10,46 +10,47 @@ import (
 	"twitchdropsminergo/internal/gql"
 )
 
-func (s *Scheduler) resolveProgress(ctx context.Context, channel domain.Channel, watchReported bool) {
+// resolveProgress 返回是否已请求刷新 inventory
+func (s *Scheduler) resolveProgress(ctx context.Context, channel domain.Channel, watchReported bool) bool {
 	// 统一用进入本轮的时刻打进度戳, 否则 GQL 往返耗时会吃掉下一轮兜底的余量
 	now := s.nowUTC()
 
 	if s.beginProgressPoll(now) && s.syncProgressFromGQL(ctx, now, channel) {
-		s.refreshWhenChannelExhausted(now, channel)
-		return
+		return s.refreshWhenChannelExhausted(now, channel)
 	}
 
 	if !watchReported || !s.shouldEstimateProgress(now) {
-		return
+		return false
 	}
 
 	completedReward, reachedLimit, updated := s.bumpActiveCampaign(now, &channel)
 	if !updated {
-		s.refreshWhenChannelExhausted(now, channel)
-		return
+		return s.refreshWhenChannelExhausted(now, channel)
 	}
 	if completedReward {
-		s.ChangeState(StateInventoryFetch)
-		return
+		s.requestStep(StateInventoryFetch)
+		return true
 	}
 	if reachedLimit {
-		s.ChangeState(StateChannelSwitch)
+		s.requestStep(StateChannelSwitch)
 	}
+	return false
 }
 
 // 观看时长打满但认领事件迟到/丢失时, 频道上不再有可推进的活动。此时立即刷新 inventory
 // 去认领掉宝并重算规划, 否则 watch 循环会一直向该频道空转到下次维护重载
-func (s *Scheduler) refreshWhenChannelExhausted(now time.Time, channel domain.Channel) {
+func (s *Scheduler) refreshWhenChannelExhausted(now time.Time, channel domain.Channel) bool {
 	s.mu.RLock()
 	exhausted := s.activeCampaignLocked(now, &channel) == nil &&
 		s.pendingRewardCompletionCampaignLocked(now, &channel) == nil
 	s.mu.RUnlock()
 	if !exhausted {
-		return
+		return false
 	}
 
 	s.logger.Info("当前频道已无可推进的活动，刷新 inventory", watchingLogAttrs(channel)...)
-	s.ChangeState(StateInventoryFetch)
+	s.requestStep(StateInventoryFetch)
+	return true
 }
 
 func (s *Scheduler) syncProgressFromGQL(ctx context.Context, now time.Time, channel domain.Channel) bool {

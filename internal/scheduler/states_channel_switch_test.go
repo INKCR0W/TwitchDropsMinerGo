@@ -15,7 +15,6 @@ func TestHandleChannelSwitchHonorsSelectionAndPriority(t *testing.T) {
 	gameB := domain.Game{ID: 2, Name: "B Game"}
 
 	scheduler := newTestScheduler(t, testSchedulerOptions{})
-	scheduler.state = StateChannelSwitch
 	scheduler.wantedGames = []domain.Game{gameA, gameB}
 	scheduler.snapshot = snapshotFromCampaigns(
 		mustCampaign(t, campaignSpec(now, "campaign-a", gameA, now.Add(-time.Hour), now.Add(time.Hour), nil)),
@@ -73,7 +72,6 @@ func TestHandleChannelSwitchLogsNoWatchableAndGoesIdle(t *testing.T) {
 	scheduler := newTestScheduler(t, testSchedulerOptions{
 		logger: logger,
 	})
-	scheduler.state = StateChannelSwitch
 	scheduler.wantedGames = []domain.Game{game}
 	scheduler.snapshot = snapshotFromCampaigns(
 		mustCampaign(t, campaignSpec(now, "campaign-acl", game, now.Add(-time.Hour), now.Add(time.Hour), nil)),
@@ -84,10 +82,8 @@ func TestHandleChannelSwitchLogsNoWatchableAndGoesIdle(t *testing.T) {
 		20: {ID: 20, Login: "offline-b", ACLBased: true},
 	}
 
-	scheduler.handleChannelSwitch()
-
-	if scheduler.State() != StateIdle {
-		t.Fatalf("无可观看频道时应进入 IDLE: %s", scheduler.State())
+	if next := scheduler.handleChannelSwitch(); next != StateIdle {
+		t.Fatalf("无可观看频道时应进入 IDLE: %s", next)
 	}
 	if got := scheduler.WatchingChannelID(); got != 0 {
 		t.Fatalf("无可观看频道时不应有 watching channel: %d", got)
@@ -104,7 +100,6 @@ func TestHandleChannelSwitchLeavesInvalidatedWatchingChannel(t *testing.T) {
 	game := domain.Game{ID: 1, Name: "Game"}
 
 	scheduler := newTestScheduler(t, testSchedulerOptions{})
-	scheduler.state = StateChannelSwitch
 	scheduler.wantedGames = []domain.Game{game}
 	scheduler.snapshot = snapshotFromCampaigns(
 		mustCampaign(t, campaignSpec(now, "campaign", game, now.Add(-time.Hour), now.Add(time.Hour), nil)),
@@ -138,12 +133,12 @@ func TestHandleChannelSwitchLeavesInvalidatedWatchingChannel(t *testing.T) {
 		t.Fatal("前置条件不成立: 频道 20 应可观看")
 	}
 
-	scheduler.handleChannelSwitch()
+	next := scheduler.handleChannelSwitch()
 
 	if got := scheduler.WatchingChannelID(); got != 20 {
 		t.Fatalf("当前频道失效且存在同优先级健康频道时应切换过去, got=%d", got)
 	}
-	if scheduler.State() == StateIdle {
+	if next == StateIdle {
 		t.Fatal("存在可观看频道时不应进入 IDLE")
 	}
 }
@@ -155,7 +150,6 @@ func TestHandleChannelSwitchIdlesWhenInvalidatedChannelHasNoReplacement(t *testi
 	game := domain.Game{ID: 1, Name: "Game"}
 
 	scheduler := newTestScheduler(t, testSchedulerOptions{})
-	scheduler.state = StateChannelSwitch
 	scheduler.wantedGames = []domain.Game{game}
 	scheduler.snapshot = snapshotFromCampaigns(
 		mustCampaign(t, campaignSpec(now, "campaign", game, now.Add(-time.Hour), now.Add(time.Hour), nil)),
@@ -173,9 +167,24 @@ func TestHandleChannelSwitchIdlesWhenInvalidatedChannelHasNoReplacement(t *testi
 	}
 	scheduler.watchingChannelID = 10
 
-	scheduler.handleChannelSwitch()
+	if next := scheduler.handleChannelSwitch(); next != StateIdle {
+		t.Fatalf("当前频道失效且无可替代频道时应进入 IDLE: %s", next)
+	}
+}
 
-	if scheduler.State() != StateIdle {
-		t.Fatalf("当前频道失效且无可替代频道时应进入 IDLE: %s", scheduler.State())
+func TestStopWatchingKeepsNewlySwitchedChannel(t *testing.T) {
+	t.Parallel()
+
+	scheduler := newTestScheduler(t, testSchedulerOptions{})
+	scheduler.watch(10)
+	scheduler.watch(20)
+
+	scheduler.stopWatching(10)
+	if got := scheduler.WatchingChannelID(); got != 20 {
+		t.Fatalf("停看旧频道不应影响刚换上的频道: got=%d want=20", got)
+	}
+	scheduler.stopWatching(20)
+	if got := scheduler.WatchingChannelID(); got != 0 {
+		t.Fatalf("应停止观看当前频道: %d", got)
 	}
 }

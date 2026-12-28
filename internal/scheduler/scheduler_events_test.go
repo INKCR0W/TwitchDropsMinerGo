@@ -162,8 +162,8 @@ func TestHandleDropClaimRestartsWatchingWhenCampaignStillEarnable(t *testing.T) 
 	if !drop.IsClaimed {
 		t.Fatal("认领成功后应标记为已领取")
 	}
-	if scheduler.State() == StateInventoryFetch {
-		t.Fatalf("当前频道仍可推进时不应触发 inventory reload: %s", scheduler.State())
+	if requested := requestedStep(scheduler); requested == StateInventoryFetch {
+		t.Fatalf("当前频道仍可推进时不应触发 inventory reload: %s", requested)
 	}
 	select {
 	case <-scheduler.watchSignal:
@@ -231,8 +231,8 @@ func TestHandleDropClaimRequestsReloadWhenCampaignCannotContinue(t *testing.T) {
 		t.Fatalf("handleDropEvent 返回错误: %v", err)
 	}
 
-	if scheduler.State() != StateInventoryFetch {
-		t.Fatalf("当前频道无法继续推进时应触发 inventory reload: %s", scheduler.State())
+	if requested := requestedStep(scheduler); requested != StateInventoryFetch {
+		t.Fatalf("当前频道无法继续推进时应触发 inventory reload: %s", requested)
 	}
 }
 
@@ -260,8 +260,8 @@ func TestHandleNotificationEventReloadsAndDeletesRewardNotification(t *testing.T
 		t.Fatalf("handleNotificationEvent 返回错误: %v", err)
 	}
 
-	if scheduler.State() != StateInventoryFetch {
-		t.Fatalf("奖励通知应触发 inventory reload: %s", scheduler.State())
+	if requested := requestedStep(scheduler); requested != StateInventoryFetch {
+		t.Fatalf("奖励通知应触发 inventory reload: %s", requested)
 	}
 	if deletedID != "notif-1" {
 		t.Fatalf("奖励通知未被删除: %q", deletedID)
@@ -287,8 +287,8 @@ func TestStalledNotificationDeletionKeepsReloadRequest(t *testing.T) {
 		if elapsed := time.Since(startedAt); elapsed != time.Minute || !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("删除请求卡住时应到时返回: elapsed=%s want=1m0s err=%v", elapsed, err)
 		}
-		if scheduler.State() != StateInventoryFetch {
-			t.Fatalf("删除失败不应影响已请求的刷新: %s", scheduler.State())
+		if requested := requestedStep(scheduler); requested != StateInventoryFetch {
+			t.Fatalf("删除失败不应影响已请求的刷新: %s", requested)
 		}
 	})
 }

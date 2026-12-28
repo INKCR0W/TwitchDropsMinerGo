@@ -36,7 +36,7 @@ func openRewardProgress(t *testing.T, path string) *rewards.FileStore {
 
 func refreshInventory(t *testing.T, s *Scheduler) {
 	t.Helper()
-	if err := s.handleInventoryFetch(t.Context()); err != nil {
+	if _, err := s.handleInventoryFetch(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 }

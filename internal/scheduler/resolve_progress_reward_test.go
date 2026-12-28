@@ -68,8 +68,8 @@ func TestResolveProgressCompletesRewardCampaignWithoutCurrentDrop(t *testing.T) 
 	}
 
 	scheduler.resolveProgress(context.Background(), channel, true)
-	if scheduler.State() != StateInventoryFetch {
-		t.Fatalf("reward campaign 完成后应刷新 inventory: %s", scheduler.State())
+	if requested := requestedStep(scheduler); requested != StateInventoryFetch {
+		t.Fatalf("reward campaign 完成后应刷新 inventory: %s", requested)
 	}
 	record, ok := progressStore.lastRecord()
 	if !ok {

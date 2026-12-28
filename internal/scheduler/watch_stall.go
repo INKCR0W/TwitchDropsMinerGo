@@ -47,5 +47,5 @@ func (s *Scheduler) checkWatchStall(channelID int64, watchReported bool) {
 		"stall_minutes", int(timeout.Minutes()),
 		"cooldown_minutes", int(watchStallCooldown.Minutes()),
 	)
-	s.ChangeState(StateChannelSwitch)
+	s.requestStep(StateChannelSwitch)
 }

@@ -15,7 +15,6 @@ func TestHandleChannelsCleanupRemovesOfflineAndUnwantedNonACLChannels(t *testing
 	other := domain.Game{ID: 2, Name: "Other"}
 
 	scheduler := newTestScheduler(t, testSchedulerOptions{})
-	scheduler.state = StateChannelsCleanup
 	scheduler.wantedGames = []domain.Game{wanted}
 	scheduler.channels = map[int64]domain.Channel{
 		1: {ID: 1, Login: "offline"},
@@ -52,7 +51,7 @@ func TestHandleChannelsCleanupRemovesOfflineAndUnwantedNonACLChannels(t *testing
 		mustCampaign(t, campaignSpec(now, "campaign-wanted", wanted, now.Add(-time.Hour), now.Add(time.Hour), nil)),
 	)
 
-	scheduler.handleChannelsCleanup()
+	next := scheduler.handleChannelsCleanup()
 
 	if _, ok := scheduler.channels[1]; ok {
 		t.Fatal("离线非 ACL 频道应被清理")
@@ -66,7 +65,7 @@ func TestHandleChannelsCleanupRemovesOfflineAndUnwantedNonACLChannels(t *testing
 	if _, ok := scheduler.channels[4]; !ok {
 		t.Fatal("仍然可看的频道不应被移除")
 	}
-	if scheduler.State() != StateChannelsFetch {
-		t.Fatalf("cleanup 后应进入 CHANNELS_FETCH: %s", scheduler.State())
+	if next != StateChannelsFetch {
+		t.Fatalf("cleanup 后应进入 CHANNELS_FETCH: %s", next)
 	}
 }

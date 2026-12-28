@@ -142,13 +142,9 @@ func runClaimSweep(t *testing.T, ctx context.Context, quality int, firstClaim fu
 		campaigns = append(campaigns, mustCampaign(t, campaignSpecWithDrop(id, domain.Game{ID: 1, Name: "Rust"}, startedAt.Add(-time.Hour), startedAt.Add(time.Hour), nil, drop)))
 	}
 	scheduler.snapshot = snapshotFromCampaigns(campaigns...)
-	scheduler.state = StateGamesUpdate
 
-	if err := scheduler.handleGamesUpdate(ctx); err != nil {
-		t.Fatalf("handleGamesUpdate 返回错误: %v", err)
-	}
-	if scheduler.State() != StateChannelsCleanup {
-		t.Fatalf("认领结束后应进入 CHANNELS_CLEANUP: %s", scheduler.State())
+	if next := scheduler.handleGamesUpdate(ctx); next != StateChannelsCleanup {
+		t.Fatalf("认领结束后应进入 CHANNELS_CLEANUP: %s", next)
 	}
 	claimed := 0
 	for _, drop := range scheduler.snapshot.Drops {

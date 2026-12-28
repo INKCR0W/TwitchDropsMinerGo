@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"twitchdropsminergo/internal/auth"
@@ -90,6 +91,35 @@ func newTestScheduler(t *testing.T, options testSchedulerOptions) *Scheduler {
 		t.Fatalf("New 返回错误: %v", err)
 	}
 	return scheduler
+}
+
+// startScheduler 在当前 synctest 环境里运行调度器，直到测试结束
+func startScheduler(t *testing.T, scheduler *Scheduler) *Scheduler {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- scheduler.Run(t.Context()) }()
+	t.Cleanup(func() {
+		stoppedAt := time.Now()
+		if err := <-done; err != nil {
+			t.Errorf("Run 返回错误: %v", err)
+		}
+		if waited := time.Since(stoppedAt); waited != 0 {
+			t.Errorf("停机时应立即退出，实际等了 %s", waited)
+		}
+		if state := scheduler.StatusSnapshot().State; state != StateExit {
+			t.Errorf("退出后状态应为 EXIT: %s", state)
+		}
+	})
+	synctest.Wait()
+	return scheduler
+}
+
+// requestedStep 返回主循环接下来会执行的步骤
+func requestedStep(s *Scheduler) State {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	step, _ := s.pending.next(time.Now())
+	return step
 }
 
 func trackerPubSubKeys(s *Scheduler) []string {

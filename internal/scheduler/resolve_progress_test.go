@@ -35,8 +35,8 @@ func TestResolveProgressRequestsSwitchWhenExtraMinutesHitLimit(t *testing.T) {
 	}
 
 	scheduler.resolveProgress(context.Background(), channel, true)
-	if scheduler.State() != StateChannelSwitch {
-		t.Fatalf("达到 extra minutes 上限后应请求切台: %s", scheduler.State())
+	if requested := requestedStep(scheduler); requested != StateChannelSwitch {
+		t.Fatalf("达到 extra minutes 上限后应请求切台: %s", requested)
 	}
 }
 
@@ -68,8 +68,8 @@ func TestResolveProgressRefreshesInventoryWhenChannelHasNothingLeftToEarn(t *tes
 	}
 
 	scheduler.resolveProgress(context.Background(), channel, true)
-	if scheduler.State() != StateInventoryFetch {
-		t.Fatalf("观看时长已满但尚未认领时应刷新 inventory 而不是空转: %s", scheduler.State())
+	if requested := requestedStep(scheduler); requested != StateInventoryFetch {
+		t.Fatalf("观看时长已满但尚未认领时应刷新 inventory 而不是空转: %s", requested)
 	}
 }
 
@@ -101,8 +101,8 @@ func TestResolveProgressKeepsWatchingWhileCampaignStillEarnable(t *testing.T) {
 	}
 
 	scheduler.resolveProgress(context.Background(), channel, true)
-	if scheduler.State() != StateIdle {
-		t.Fatalf("活动仍可推进时不应触发状态切换: %s", scheduler.State())
+	if requested := requestedStep(scheduler); requested != noStep {
+		t.Fatalf("活动仍可推进时不应触发状态切换: %s", requested)
 	}
 }
 

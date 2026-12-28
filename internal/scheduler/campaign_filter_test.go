@@ -43,14 +43,13 @@ func TestChannelGameChangeRespectsSpecialCampaignFilters(t *testing.T) {
 			after.Stream = &domain.Stream{Game: &other, OfferedCampaignIDs: []string{"special"}}
 			s.channels = map[int64]domain.Channel{9: before}
 			s.watchingChannelID = 9
-			s.state = StateChannelSwitch
 			if mode == "excluded" || mode == "priority-only" {
 				if active := s.ActiveCampaign(&before); active == nil || active.ID != "normal" {
 					t.Fatal("mixed channel should select the allowed normal campaign")
 				}
 			}
 			s.onChannelChange(before, after)
-			s.handleChannelSwitch()
+			next := s.handleChannelSwitch()
 			active := s.ActiveCampaign(&after)
 			if mode == "allowed" || mode == "allowed-priority" {
 				if active == nil || active.ID != "special" || !s.canWatch(after) {
@@ -58,8 +57,8 @@ func TestChannelGameChangeRespectsSpecialCampaignFilters(t *testing.T) {
 				}
 				return
 			}
-			if active != nil || s.canWatch(after) || s.State() != StateIdle {
-				t.Fatalf("filtered special retained: active=%v watchable=%v state=%v", active, s.canWatch(after), s.State())
+			if active != nil || s.canWatch(after) || next != StateIdle {
+				t.Fatalf("filtered special retained: active=%v watchable=%v next=%v", active, s.canWatch(after), next)
 			}
 			if s.campaignCanEarn("special", &after) {
 				t.Fatal("claim continuation should respect filters")
@@ -71,8 +70,7 @@ func TestChannelGameChangeRespectsSpecialCampaignFilters(t *testing.T) {
 			if s.pendingRewardCompletionCampaignLocked(now, &after) != nil {
 				t.Fatal("pending reward completion should respect filters")
 			}
-			s.handleIdle()
-			if s.currentWatchingChannel() != nil {
+			if _, err := s.runStep(t.Context(), next); err != nil || s.currentWatchingChannel() != nil {
 				t.Fatal("idle should stop watching filtered campaign")
 			}
 		})

@@ -51,10 +51,10 @@ func (s *Scheduler) maintenanceLoop(ctx context.Context, triggers []time.Time) {
 		if nextTrigger.Equal(nextReload) {
 			break
 		}
-		s.ChangeState(StateChannelsCleanup)
+		s.requestStep(StateChannelsCleanup)
 	}
 
-	s.ChangeState(StateInventoryFetch)
+	s.requestStep(StateInventoryFetch)
 }
 
 func (s *Scheduler) cancelMaintenance() {

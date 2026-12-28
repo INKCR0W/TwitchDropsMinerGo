@@ -138,7 +138,7 @@ func TestInventoryFetchSeedsObservedProgressAndKeepsFinishedCampaignOutOfPlannin
 		t.Fatal("刚拉取的 inventory 里活动应是可推进的")
 	}
 
-	if err := scheduler.handleInventoryFetch(context.Background()); err != nil {
+	if _, err := scheduler.handleInventoryFetch(context.Background()); err != nil {
 		t.Fatalf("handleInventoryFetch 返回错误: %v", err)
 	}
 	t.Cleanup(scheduler.cancelMaintenance)
@@ -194,7 +194,7 @@ func TestResolveProgressKeepsChannelWhenAnotherCampaignStillEarnable(t *testing.
 	if badges.CanEarn(now, &channel, true, false) {
 		t.Fatal("满进度的徽章活动应停止推进")
 	}
-	if scheduler.State() != StateIdle {
-		t.Fatalf("频道上仍有可推进的活动, 不应切换状态: %s", scheduler.State())
+	if requested := requestedStep(scheduler); requested != noStep {
+		t.Fatalf("频道上仍有可推进的活动, 不应切换状态: %s", requested)
 	}
 }

@@ -66,7 +66,6 @@ func TestHandleChannelsFetchUsesUnfilteredDirectoryForRewardCampaign(t *testing.
 	scheduler := newTestScheduler(t, testSchedulerOptions{
 		gqlClient: gqlClient,
 	})
-	scheduler.state = StateChannelsFetch
 	scheduler.wantedGames = []domain.Game{game}
 	scheduler.snapshot = snapshotFromCampaigns(
 		mustCampaign(t, domain.CampaignSpec{
@@ -93,7 +92,7 @@ func TestHandleChannelsFetchUsesUnfilteredDirectoryForRewardCampaign(t *testing.
 		}),
 	)
 
-	if err := scheduler.handleChannelsFetch(context.Background()); err != nil {
+	if _, err := scheduler.handleChannelsFetch(context.Background()); err != nil {
 		t.Fatalf("handleChannelsFetch 返回错误: %v", err)
 	}
 	if !sawDirectoryRequest {
@@ -161,7 +160,6 @@ func TestHandleChannelsFetchPreservesDropsEnabledWhenRewardDirectoryDuplicatesNo
 	scheduler := newTestScheduler(t, testSchedulerOptions{
 		gqlClient: gqlClient,
 	})
-	scheduler.state = StateChannelsFetch
 	scheduler.wantedGames = []domain.Game{game}
 	scheduler.snapshot = snapshotFromCampaigns(
 		mustCampaign(t, campaignSpec(now, "campaign-normal", game, now.Add(-time.Hour), now.Add(time.Hour), nil)),
@@ -189,7 +187,7 @@ func TestHandleChannelsFetchPreservesDropsEnabledWhenRewardDirectoryDuplicatesNo
 		}),
 	)
 
-	if err := scheduler.handleChannelsFetch(context.Background()); err != nil {
+	if _, err := scheduler.handleChannelsFetch(context.Background()); err != nil {
 		t.Fatalf("handleChannelsFetch 返回错误: %v", err)
 	}
 	if requestCount != 2 {

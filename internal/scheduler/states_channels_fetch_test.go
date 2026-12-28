@@ -73,7 +73,6 @@ func TestHandleChannelsFetchAddsACLDirectoryAndTopics(t *testing.T) {
 		tracker:   tracker,
 		gqlClient: gqlClient,
 	})
-	scheduler.state = StateChannelsFetch
 	scheduler.wantedGames = []domain.Game{gameACL, gameDir}
 	scheduler.snapshot = snapshotFromCampaigns(
 		mustCampaign(t, campaignSpec(now, "campaign-acl", gameACL, now.Add(-time.Hour), now.Add(time.Hour), []domain.Channel{
@@ -82,7 +81,8 @@ func TestHandleChannelsFetchAddsACLDirectoryAndTopics(t *testing.T) {
 		mustCampaign(t, campaignSpec(now, "campaign-dir", gameDir, now.Add(-time.Hour), now.Add(time.Hour), nil)),
 	)
 
-	if err := scheduler.handleChannelsFetch(context.Background()); err != nil {
+	next, err := scheduler.handleChannelsFetch(context.Background())
+	if err != nil {
 		t.Fatalf("handleChannelsFetch 返回错误: %v", err)
 	}
 
@@ -92,8 +92,8 @@ func TestHandleChannelsFetchAddsACLDirectoryAndTopics(t *testing.T) {
 	if channel, ok := scheduler.channels[20]; !ok || channel.Stream == nil || channel.Stream.Viewers != 77 {
 		t.Fatalf("目录频道应被加入调度列表: %#v", channel)
 	}
-	if scheduler.State() != StateChannelSwitch {
-		t.Fatalf("fetch 后应进入 CHANNEL_SWITCH: %s", scheduler.State())
+	if next != StateChannelSwitch {
+		t.Fatalf("fetch 后应进入 CHANNEL_SWITCH: %s", next)
 	}
 
 	added := trackerPubSubKeys(scheduler)

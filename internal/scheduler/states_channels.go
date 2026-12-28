@@ -11,7 +11,7 @@ import (
 	"twitchdropsminergo/internal/pubsub"
 )
 
-func (s *Scheduler) handleChannelsCleanup() {
+func (s *Scheduler) handleChannelsCleanup() State {
 	s.mu.RLock()
 	fullCleanup := s.fullCleanup
 	wantedGames := slices.Clone(s.wantedGames)
@@ -49,13 +49,12 @@ func (s *Scheduler) handleChannelsCleanup() {
 	s.mu.Unlock()
 
 	if len(wantedGames) == 0 {
-		s.advanceState(StateChannelsCleanup, StateIdle)
-		return
+		return StateIdle
 	}
-	s.advanceState(StateChannelsCleanup, StateChannelsFetch)
+	return stepAfter(StateChannelsCleanup)
 }
 
-func (s *Scheduler) handleChannelsFetch(ctx context.Context) error {
+func (s *Scheduler) handleChannelsFetch(ctx context.Context) (State, error) {
 	now := s.nowUTC()
 	settings := s.settingsCopy()
 	snapshot := s.snapshotCopy()
@@ -114,7 +113,7 @@ func (s *Scheduler) handleChannelsFetch(ctx context.Context) error {
 		}
 		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 		if err := s.tracker.SyncChannels(ctx, ids...); err != nil {
-			return fmt.Errorf("批量同步 ACL 频道失败: %w", err)
+			return noStep, fmt.Errorf("批量同步 ACL 频道失败: %w", err)
 		}
 		for _, channelID := range ids {
 			channel, ok := s.tracker.Channel(channelID)
@@ -133,7 +132,7 @@ func (s *Scheduler) handleChannelsFetch(ctx context.Context) error {
 	for _, game := range games {
 		channels, err := s.getLiveStreams(ctx, game, s.directoryLimit, true)
 		if err != nil {
-			return err
+			return noStep, err
 		}
 		for _, channel := range channels {
 			carryOverKnownStream(newChannels[channel.ID], &channel)
@@ -150,7 +149,7 @@ func (s *Scheduler) handleChannelsFetch(ctx context.Context) error {
 	for _, game := range rewardGames {
 		channels, err := s.getLiveStreams(ctx, game, s.directoryLimit, false)
 		if err != nil {
-			return err
+			return noStep, err
 		}
 		for _, channel := range channels {
 			carryOverKnownStream(newChannels[channel.ID], &channel)
@@ -208,16 +207,16 @@ func (s *Scheduler) handleChannelsFetch(ctx context.Context) error {
 	for channelID := range desired {
 		streamState, err := pubsub.ChannelTopic(pubsub.TopicStreamState, channelID, s.handleStreamState)
 		if err != nil {
-			return err
+			return noStep, err
 		}
 		streamUpdate, err := pubsub.ChannelTopic(pubsub.TopicStreamUpdate, channelID, s.handleStreamUpdate)
 		if err != nil {
-			return err
+			return noStep, err
 		}
 		topics = append(topics, streamState, streamUpdate)
 	}
 	if err := s.pubsub.AddTopics(topics...); err != nil {
-		return fmt.Errorf("订阅频道 PubSub topic 失败: %w", err)
+		return noStep, fmt.Errorf("订阅频道 PubSub topic 失败: %w", err)
 	}
 
 	watchingChannel := s.currentWatchingChannel()
@@ -225,16 +224,14 @@ func (s *Scheduler) handleChannelsFetch(ctx context.Context) error {
 		if refreshed, ok := s.channel(watchingChannel.ID); ok && s.canWatch(refreshed) {
 			s.watch(refreshed.ID)
 		} else {
-			s.stopWatching()
+			s.stopWatching(watchingChannel.ID)
 		}
 	}
 
-	s.clearRuntimeError()
-	s.advanceState(StateChannelsFetch, StateChannelSwitch)
-	return nil
+	return stepAfter(StateChannelsFetch), nil
 }
 
-func (s *Scheduler) handleChannelSwitch() {
+func (s *Scheduler) handleChannelSwitch() State {
 	var selected *domain.Channel
 	if channelID := s.selectedChannel(); channelID > 0 {
 		if channel, ok := s.channel(channelID); ok {
@@ -244,7 +241,7 @@ func (s *Scheduler) handleChannelSwitch() {
 
 	if selected != nil && s.canWatch(*selected) {
 		s.watch(selected.ID)
-		return
+		return stepAfter(StateChannelSwitch)
 	}
 
 	channels := s.channelsSliceSortedByPriority()
@@ -259,13 +256,13 @@ func (s *Scheduler) handleChannelSwitch() {
 
 	if newWatching != nil {
 		s.watch(newWatching.ID)
-		return
+		return stepAfter(StateChannelSwitch)
 	}
 
 	if watching := s.currentWatchingChannel(); watching != nil && s.canWatch(*watching) {
-		return
+		return stepAfter(StateChannelSwitch)
 	}
 
 	s.logNoWatchableChannel(channels)
-	s.advanceState(StateChannelSwitch, StateIdle)
+	return StateIdle
 }

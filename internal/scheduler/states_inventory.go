@@ -7,13 +7,13 @@ import (
 	"twitchdropsminergo/internal/inventory"
 )
 
-func (s *Scheduler) handleInventoryFetch(ctx context.Context) error {
+func (s *Scheduler) handleInventoryFetch(ctx context.Context) (State, error) {
 	s.logger.Info("开始刷新 inventory")
 
 	s.syncRewardProgressToRefresher()
 	s.pruneObservedProgress()
 	if err := s.pubsub.Start(ctx); err != nil {
-		return fmt.Errorf("启动 PubSub 失败: %w", err)
+		return noStep, fmt.Errorf("启动 PubSub 失败: %w", err)
 	}
 	s.logger.Info("PubSub 已启动，开始校验认证并拉取 inventory")
 
@@ -21,7 +21,7 @@ func (s *Scheduler) handleInventoryFetch(ctx context.Context) error {
 		EnableBadgesEmotes: s.settingsCopy().EnableBadgesEmotes,
 	})
 	if err != nil {
-		return fmt.Errorf("刷新 inventory 失败: %w", err)
+		return noStep, fmt.Errorf("刷新 inventory 失败: %w", err)
 	}
 	s.logger.Info(
 		"inventory 刷新完成",
@@ -39,13 +39,11 @@ func (s *Scheduler) handleInventoryFetch(ctx context.Context) error {
 	s.mu.Unlock()
 
 	if err := s.ensureUserTopics(); err != nil {
-		return fmt.Errorf("订阅用户 PubSub topic 失败: %w", err)
+		return noStep, fmt.Errorf("订阅用户 PubSub topic 失败: %w", err)
 	}
 	s.logger.Info("inventory 已装载，准备进入游戏筛选阶段")
-	s.clearRuntimeError()
 	s.restartMaintenance(ctx, snapshot.MaintenanceTriggers)
-	s.advanceState(StateInventoryFetch, StateGamesUpdate)
-	return nil
+	return stepAfter(StateInventoryFetch), nil
 }
 
 func (s *Scheduler) syncRewardProgressToRefresher() {
@@ -67,9 +65,8 @@ func (s *Scheduler) syncRewardProgressToRefresher() {
 	aware.UpdateRewardProgress(s.rewardProgress.Snapshot())
 }
 
-func (s *Scheduler) handleGamesUpdate(ctx context.Context) error {
-	now := s.nowUTC()
-	ready := s.readyDrops(now)
+func (s *Scheduler) handleGamesUpdate(ctx context.Context) State {
+	ready := s.readyDrops(s.nowUTC())
 	s.logger.Info("开始处理游戏筛选阶段", "ready_drop_count", len(ready), "claim_timeout", s.mutationTimeout.String())
 
 	claimResult := s.claimReadyDrops(ctx, ready)
@@ -81,7 +78,7 @@ func (s *Scheduler) handleGamesUpdate(ctx context.Context) error {
 	)
 
 	previousWantedGames := s.WantedGames()
-	wantedGames := s.computeWantedGames(now)
+	wantedGames := s.computeWantedGames(s.nowUTC())
 	s.mu.Lock()
 	s.wantedGames = wantedGames
 	s.fullCleanup = true
@@ -90,7 +87,5 @@ func (s *Scheduler) handleGamesUpdate(ctx context.Context) error {
 	s.logger.Info("游戏筛选完成", "wanted_game_count", len(wantedGames))
 
 	s.restartWatching()
-	s.clearRuntimeError()
-	s.advanceState(StateGamesUpdate, StateChannelsCleanup)
-	return nil
+	return stepAfter(StateGamesUpdate)
 }

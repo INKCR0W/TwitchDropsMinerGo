@@ -5,11 +5,13 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"twitchdropsminergo/internal/auth"
 	"twitchdropsminergo/internal/config"
 	"twitchdropsminergo/internal/domain"
+	"twitchdropsminergo/internal/gql"
 	"twitchdropsminergo/internal/inventory"
 	"twitchdropsminergo/internal/rewards"
 )
@@ -62,7 +64,7 @@ func TestHandleInventoryFetchAddsUserTopics(t *testing.T) {
 		authState: &fakeAuthState{snapshot: auth.Snapshot{UserID: 42}},
 	})
 
-	if err := scheduler.handleInventoryFetch(context.Background()); err != nil {
+	if _, err := scheduler.handleInventoryFetch(context.Background()); err != nil {
 		t.Fatalf("handleInventoryFetch 返回错误: %v", err)
 	}
 
@@ -72,6 +74,31 @@ func TestHandleInventoryFetchAddsUserTopics(t *testing.T) {
 			t.Fatalf("缺少用户 topic %q, got=%#v", expected, added)
 		}
 	}
+}
+
+func TestGamesUpdatePlansWithTimeAfterClaims(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const claimDuration = 20 * time.Second
+		scheduler := newTestScheduler(t, testSchedulerOptions{
+			now: time.Now,
+			gqlClient: grantingGQLClient(func(ctx context.Context, _ gql.Operation) error {
+				return sleepContext(ctx, claimDuration)
+			}),
+		})
+		now := time.Now()
+		claimable := domain.TimedDropSpec{RequiredMinutes: 30, RealCurrentMinutes: 30, ClaimID: "instance-1"}
+		scheduler.snapshot = snapshotFromCampaigns(
+			mustCampaign(t, campaignSpecWithDrop("campaign-claim", domain.Game{ID: 1, Name: "Claimable"}, now.Add(-time.Hour), now.Add(time.Hour), nil, claimable)),
+			mustCampaign(t, campaignSpec(now, "campaign-ending", domain.Game{ID: 2, Name: "Ending"}, now.Add(-time.Hour), now.Add(claimDuration/2), nil)),
+		)
+
+		scheduler.handleGamesUpdate(t.Context())
+
+		if wanted := scheduler.WantedGames(); len(wanted) != 0 {
+			t.Fatalf("认领期间已结束的活动不应进入规划: %v", wanted)
+		}
+	})
 }
 
 func TestMaintenanceLoopRequestsCleanupThenReload(t *testing.T) {
@@ -87,7 +114,7 @@ func TestMaintenanceLoopRequestsCleanupThenReload(t *testing.T) {
 		sleep: func(ctx context.Context, delay time.Duration) error {
 			sleepCalls++
 			current = current.Add(delay)
-			if sleepCalls == 2 && scheduler.State() != StateChannelsCleanup {
+			if sleepCalls == 2 && requestedStep(scheduler) != StateChannelsCleanup {
 				return errors.New("cleanup 未按预期触发")
 			}
 			return nil
@@ -101,8 +128,8 @@ func TestMaintenanceLoopRequestsCleanupThenReload(t *testing.T) {
 	if sleepCalls != 2 {
 		t.Fatalf("maintenance sleep 次数不匹配: %d", sleepCalls)
 	}
-	if scheduler.State() != StateInventoryFetch {
-		t.Fatalf("maintenance 结束后应请求 inventory reload: %s", scheduler.State())
+	if requested := requestedStep(scheduler); requested != StateInventoryFetch {
+		t.Fatalf("maintenance 结束后应请求 inventory reload: %s", requested)
 	}
 }
 
@@ -160,7 +187,6 @@ func TestUpdateSettingsAppliesSettingsAndRequestsReload(t *testing.T) {
 			Priority: []string{"A"},
 		},
 	})
-	scheduler.state = StateIdle
 
 	updated := config.DefaultSettings()
 	updated.Priority = []string{"B"}
@@ -169,8 +195,8 @@ func TestUpdateSettingsAppliesSettingsAndRequestsReload(t *testing.T) {
 		t.Fatalf("UpdateSettings 返回错误: %v", err)
 	}
 
-	if scheduler.State() != StateInventoryFetch {
-		t.Fatalf("UpdateSettings 应触发 inventory reload: %s", scheduler.State())
+	if requested := requestedStep(scheduler); requested != StateInventoryFetch {
+		t.Fatalf("UpdateSettings 应触发 inventory reload: %s", requested)
 	}
 	if applied := scheduler.settingsCopy(); applied.Priority[0] != "B" {
 		t.Fatalf("新配置未生效: %#v", applied)

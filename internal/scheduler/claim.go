@@ -105,7 +105,7 @@ func (s *Scheduler) processDropClaim(ctx context.Context, message dropEventMessa
 		return nil
 	}
 
-	s.ChangeState(StateInventoryFetch)
+	s.requestStep(StateInventoryFetch)
 	return nil
 }
 

@@ -35,7 +35,7 @@ func TestRewardPartialMinutesSurviveInventoryRefreshAndRestart(t *testing.T) {
 	for minute := 1; minute <= 4; minute++ {
 		s.bumpActiveCampaign(now.Add(time.Duration(minute)*time.Minute), channel)
 	}
-	if err := s.handleInventoryFetch(context.Background()); err != nil {
+	if _, err := s.handleInventoryFetch(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.snapshot.Drops["reward-drop"].CurrentMinutes(); got != 4 {
@@ -90,7 +90,7 @@ func TestRewardRefreshPreservesUnsavedAndConcurrentMinutes(t *testing.T) {
 			if scenario == "expired" {
 				now = campaign.EndsAt
 			}
-			err := s.handleInventoryFetch(context.Background())
+			_, err := s.handleInventoryFetch(context.Background())
 			want := 3
 			switch scenario {
 			case "refresh-failure":

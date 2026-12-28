@@ -42,17 +42,15 @@ func (s *Scheduler) watch(channelID int64) {
 	}
 }
 
-func (s *Scheduler) stopWatching() {
-	var (
-		channel   domain.Channel
-		ok        bool
-		channelID int64
-	)
-
+// stopWatching 停止观看 channelID，已经换到别的频道时不做任何事
+func (s *Scheduler) stopWatching(channelID int64) {
 	s.mu.Lock()
-	changed := s.watchingChannelID != 0 || !s.lastProgressAt.IsZero()
-	channelID = s.watchingChannelID
-	channel, ok = s.channels[channelID]
+	if s.watchingChannelID != channelID {
+		s.mu.Unlock()
+		return
+	}
+	changed := channelID != 0 || !s.lastProgressAt.IsZero()
+	channel, ok := s.channels[channelID]
 	s.watchingChannelID = 0
 	s.lastProgressAt = time.Time{}
 	s.progressPushDeadline = time.Time{}
@@ -87,7 +85,9 @@ func (s *Scheduler) watchLoop(ctx context.Context) {
 
 		channel, exists := s.channel(channelID)
 		if !exists || !channel.Online() {
-			s.stopWatching()
+			// 频道可能在被选中后、开始观看前下播，那时的变化事件不会触发换台
+			s.stopWatching(channelID)
+			s.requestStep(StateChannelSwitch)
 			continue
 		}
 
@@ -108,9 +108,8 @@ func (s *Scheduler) watchLoop(ctx context.Context) {
 			return
 		}
 
-		stateBefore := s.State()
-		s.resolveProgress(ctx, channel, watchReported)
-		if s.State() == stateBefore {
+		// 已请求刷新时频道去留由新库存决定，不判定停滞
+		if !s.resolveProgress(ctx, channel, watchReported) {
 			s.checkWatchStall(channelID, watchReported)
 		}
 

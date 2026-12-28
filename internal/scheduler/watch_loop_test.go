@@ -323,7 +323,7 @@ func TestProgressPollingWaitsForPushAndResumesAfterSilence(t *testing.T) {
 	if polls != 3 {
 		t.Fatal("切台后应重新等待推送")
 	}
-	scheduler.stopWatching()
+	scheduler.stopWatching(2)
 	scheduler.watch(1)
 	now = now.Add(119 * time.Second)
 	scheduler.resolveProgress(context.Background(), channel, true)

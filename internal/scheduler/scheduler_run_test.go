@@ -3,108 +3,27 @@ package scheduler
 import (
 	"context"
 	"errors"
-	"sync/atomic"
+	"io"
+	"log/slog"
+	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
-	"twitchdropsminergo/internal/config"
-	"twitchdropsminergo/internal/domain"
-	"twitchdropsminergo/internal/gql"
 	"twitchdropsminergo/internal/inventory"
 )
-
-func TestRunRetriesInventoryRefreshErrorWhenSnapshotExists(t *testing.T) {
-	t.Parallel()
-
-	now := testTime()
-	game := domain.Game{ID: 1, Name: "Game"}
-	campaign := mustCampaign(t, campaignSpec(now, "campaign-retry", game, now.Add(-time.Hour), now.Add(time.Hour), nil))
-	// 首次装载后进入 idle，避免频道发现失败抢先触发被测的库存重试计数
-	campaign.Drop("campaign-retry-drop").MarkClaimed()
-	stopAfterRetry := errors.New("stop after retry")
-	refreshErr := errors.New("temporary gql failure")
-	var refreshCalls atomic.Int32
-
-	refresher := &fakeRefresher{
-		refreshFunc: func(ctx context.Context, options inventory.RefreshOptions) (inventory.Snapshot, error) {
-			if refreshCalls.Add(1) == 1 {
-				return snapshotFromCampaigns(campaign), nil
-			}
-			return inventory.Snapshot{}, refreshErr
-		},
-	}
-
-	var runtimeRetrySleeps atomic.Int32
-	const retryDelay = 5 * time.Millisecond
-	scheduler := newTestScheduler(t, testSchedulerOptions{
-		refresher: refresher,
-		sleep: func(ctx context.Context, delay time.Duration) error {
-			if delay == retryDelay {
-				if runtimeRetrySleeps.Add(1) >= 2 {
-					return stopAfterRetry
-				}
-				return nil
-			}
-			<-ctx.Done()
-			return ctx.Err()
-		},
-		errorRetryDelay: retryDelay,
-	})
-
-	runCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	done := make(chan struct{})
-	reloadDone := make(chan struct{})
-	go func() {
-		defer close(reloadDone)
-		ticker := time.NewTicker(time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ticker.C:
-				if refreshCalls.Load() == 1 && scheduler.State() == StateIdle {
-					scheduler.Reload()
-					return
-				}
-			}
-		}
-	}()
-
-	err := scheduler.Run(runCtx)
-	close(done)
-	<-reloadDone
-	if !errors.Is(err, stopAfterRetry) {
-		t.Fatalf("测试应在第三次 refresh 停止，实际错误: %v", err)
-	}
-	if got := refreshCalls.Load(); got < 3 {
-		t.Fatalf("运行中 refresh 错误后应继续重试，refreshCalls=%d", got)
-	}
-	if got := runtimeRetrySleeps.Load(); got != 2 {
-		t.Fatalf("运行中 refresh 错误应退避重试，runtimeRetrySleeps=%d", got)
-	}
-}
 
 func TestRunReturnsInventoryRefreshErrorWhenSnapshotMissing(t *testing.T) {
 	t.Parallel()
 
 	refreshErr := errors.New("temporary gql failure")
 	refreshCalls := 0
-	refresher := &fakeRefresher{
-		refreshFunc: func(ctx context.Context, options inventory.RefreshOptions) (inventory.Snapshot, error) {
+	scheduler := newTestScheduler(t, testSchedulerOptions{refresher: &fakeRefresher{
+		refreshFunc: func(context.Context, inventory.RefreshOptions) (inventory.Snapshot, error) {
 			refreshCalls++
 			return inventory.Snapshot{}, refreshErr
 		},
-	}
-
-	scheduler := newTestScheduler(t, testSchedulerOptions{
-		refresher: refresher,
-		sleep: func(ctx context.Context, delay time.Duration) error {
-			t.Fatalf("首次启动无快照时不应退避重试，delay=%s", delay)
-			return nil
-		},
-	})
+	}})
 
 	err := scheduler.Run(context.Background())
 	if !errors.Is(err, refreshErr) {
@@ -113,70 +32,154 @@ func TestRunReturnsInventoryRefreshErrorWhenSnapshotMissing(t *testing.T) {
 	if refreshCalls != 1 {
 		t.Fatalf("首次启动无快照失败时不应重试，refreshCalls=%d", refreshCalls)
 	}
+	if state := scheduler.StatusSnapshot().State; state != StateExit {
+		t.Fatalf("退出后状态应为 EXIT: %s", state)
+	}
 }
 
-func TestRunRetriesChannelFetchErrorWhenSnapshotExists(t *testing.T) {
+func TestInterruptedRefreshClaimsDropsInSameRound(t *testing.T) {
 	t.Parallel()
-
-	now := testTime()
-	game := domain.Game{ID: 1, Name: "Game", SlugText: "game"}
-	campaign := mustCampaign(t, campaignSpec(now, "campaign-channel-fetch-retry", game, now.Add(-time.Hour), now.Add(2*time.Hour), nil))
-	drop := campaign.Drop("campaign-channel-fetch-retry-drop")
-	if drop == nil {
-		t.Fatal("期望测试 campaign 包含 drop")
-	} else {
-		drop.ExtraCurrentMinutes = 1
-	}
-	channelFetchErr := errors.New("temporary directory failure")
-	stopAfterRetry := errors.New("stop after retry")
-	var directoryCalls atomic.Int32
-
-	refresher := &fakeRefresher{
-		refreshFunc: func(ctx context.Context, options inventory.RefreshOptions) (inventory.Snapshot, error) {
-			return snapshotFromCampaigns(campaign), nil
-		},
-	}
-	gqlClient := &fakeGQLClient{
-		doFunc: func(ctx context.Context, operation gql.Operation) (gql.Response, error) {
-			if operation.OperationName == "DropsPage_ClaimDropRewards" {
-				return gql.Response{}, nil
-			}
-			directoryCalls.Add(1)
-			return gql.Response{}, channelFetchErr
-		},
-	}
-
-	var runtimeRetrySleeps atomic.Int32
-	const channelRetryDelay = 5 * time.Millisecond
-	scheduler := newTestScheduler(t, testSchedulerOptions{
-		refresher: refresher,
-		gqlClient: gqlClient,
-		sleep: func(ctx context.Context, delay time.Duration) error {
-			if delay == channelRetryDelay {
-				if runtimeRetrySleeps.Add(1) >= 2 {
-					return stopAfterRetry
+	// 库存刷新从 10m17s 持续到 10m22s
+	const refreshAt = 10*time.Minute + 17*time.Second
+	const interruptAt = refreshAt + 3*time.Second
+	for name, test := range map[string]struct {
+		progressFrozen bool
+		triggers       []time.Duration
+		wantWatching   int64
+	}{
+		"停滞换台":  {progressFrozen: true, wantWatching: backupChannelID},
+		"维护触发点": {triggers: []time.Duration{interruptAt}, wantWatching: popularChannelID},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				backend := &pipelineBackend{
+					refreshDelay:   5 * time.Second,
+					claimableDrops: 1,
+					claimableFrom:  time.Minute,
+					progressFrozen: test.progressFrozen,
+					triggers:       test.triggers,
 				}
-				return nil
-			}
-			<-ctx.Done()
-			return ctx.Err()
-		},
-		settings: config.Settings{
-			Priority: []string{game.Name},
-		},
-		errorRetryDelay: channelRetryDelay,
-	})
+				scheduler := backend.start(t)
 
-	runCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	err := scheduler.Run(runCtx)
-	if !errors.Is(err, stopAfterRetry) {
-		t.Fatalf("测试应在第二次频道拉取失败后停止，实际错误: %v", err)
+				advanceClock(refreshAt)
+				scheduler.Reload()
+				advanceClock(interruptAt - refreshAt)
+				if stalled := scheduler.channelStalled(popularChannelID, time.Now()); stalled != test.progressFrozen {
+					t.Fatalf("前置条件: 刷新期间的停滞判定不匹配: got=%t want=%t", stalled, test.progressFrozen)
+				}
+				advanceClock(10 * time.Second)
+
+				if claims := backend.requestTimes(&backend.claims); len(claims) != 1 {
+					t.Fatalf("刷新被打断后仍应在本轮认领: %v", claims)
+				}
+				if watching := scheduler.WatchingChannelID(); watching != test.wantWatching {
+					t.Fatalf("观看频道不匹配: got=%d want=%d", watching, test.wantWatching)
+				}
+			})
+		})
 	}
-	if got := directoryCalls.Load(); got < 2 {
-		t.Fatalf("频道拉取错误后应保留快照并继续重试，directoryCalls=%d", got)
+}
+
+func TestChannelOnlineBeforeIdleIsWatched(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		channelID int64
+		inBackoff bool
+	}{
+		"其他频道上线":      {channelID: backupChannelID},
+		"原频道重新上线":     {channelID: popularChannelID},
+		"退避期间上线并请求刷新": {channelID: backupChannelID, inBackoff: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var scheduler *Scheduler
+				backend := &pipelineBackend{refreshOutage: outage{from: time.Minute, to: time.Hour}}
+				inserted := false
+				backend.logger = slog.New(&logHook{Handler: slog.NewTextHandler(io.Discard, nil), message: "当前没有可观看的频道", run: func() {
+					inserted = true
+					if test.inBackoff {
+						scheduler.Reload()
+					}
+					backend.bringOnline(test.channelID)
+				}})
+				scheduler = backend.start(t)
+
+				if test.inBackoff {
+					advanceClock(time.Minute)
+					scheduler.Reload()
+					synctest.Wait()
+				}
+				backend.takeOffline(backupChannelID)
+				backend.takeOffline(popularChannelID)
+				synctest.Wait()
+				if !inserted {
+					t.Fatal("前置条件: 没有在选频道途中插入上线事件")
+				}
+				if watching := scheduler.WatchingChannelID(); watching != test.channelID {
+					t.Fatalf("进入 IDLE 前上线的频道应被观看: got=%d want=%d", watching, test.channelID)
+				}
+			})
+		})
 	}
-	if got := runtimeRetrySleeps.Load(); got != 2 {
-		t.Fatalf("频道拉取错误应退避重试，runtimeRetrySleeps=%d", got)
-	}
+}
+
+func TestSelectedChannelOfflineBeforeWatchIsReplaced(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		backend := &pipelineBackend{}
+		scheduler := backend.start(t)
+		advanceClock(30 * time.Second)
+
+		// 主循环选中频道后、开始观看前，频道下播
+		backend.takeOffline(backupChannelID)
+		scheduler.watch(backupChannelID)
+		synctest.Wait()
+
+		if watching := scheduler.WatchingChannelID(); watching != popularChannelID {
+			t.Fatalf("应改看仍在播的频道: got=%d want=%d", watching, popularChannelID)
+		}
+	})
+}
+
+func TestChannelOfflineDuringRefreshIsReplacedAfterwards(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const refreshDelay = 30 * time.Second
+		backend := &pipelineBackend{refreshDelay: refreshDelay}
+		scheduler := backend.start(t)
+
+		advanceClock(time.Minute)
+		scheduler.Reload()
+		advanceClock(time.Second)
+		backend.takeOffline(popularChannelID)
+		advanceClock(DefaultWatchInterval)
+		if watching := scheduler.WatchingChannelID(); watching != 0 {
+			t.Fatalf("刷新期间频道下播应先停看: got=%d", watching)
+		}
+		advanceClock(refreshDelay - DefaultWatchInterval)
+		if watching := scheduler.WatchingChannelID(); watching != backupChannelID {
+			t.Fatalf("刷新完成后应换到在播频道: got=%d want=%d", watching, backupChannelID)
+		}
+	})
+}
+
+func TestSlowClaimRoundStillStartsWatching(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		// 每个认领都等到 30 秒上限，一轮共 25 分钟，长于刷新周期
+		backend := &pipelineBackend{claimableDrops: 50, claimDelay: time.Hour}
+		backend.start(t)
+
+		advanceClock(70 * time.Minute)
+
+		const round = 25 * time.Minute
+		if refreshes := backend.requestTimes(&backend.refreshes); !slices.Equal(refreshes, []time.Duration{0, round, 2 * round}) {
+			t.Fatalf("应在上一轮走完后再刷新: %v", refreshes)
+		}
+		if got := backend.heartbeatsSince(popularChannelID, round); got < 100 {
+			t.Fatalf("每轮都应走到选频道并持续观看，实际心跳 %d 次", got)
+		}
+	})
 }

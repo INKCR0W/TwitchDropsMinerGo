@@ -106,10 +106,11 @@ func New(options Options) (*Scheduler, error) {
 		mutationTimeout:   baseMutationTimeout * time.Duration(max(settings.ConnectionQuality, 1)),
 		rewardPruneGrace:  rewardPruneGrace,
 		state:             StateIdle,
+		pending:           make(pendingSteps),
 		channels:          make(map[int64]domain.Channel),
 		stalledChannels:   make(map[int64]time.Time),
 		unclaimedOutcomes: make(map[string]claimOutcome),
-		stateChanged:      make(chan struct{}, 1),
+		stepRequested:     make(chan struct{}, 1),
 		watchSignal:       make(chan struct{}, 1),
 	}
 
@@ -165,7 +166,7 @@ func (s *Scheduler) Reload() {
 	if s == nil {
 		return
 	}
-	s.ChangeState(StateInventoryFetch)
+	s.requestStep(StateInventoryFetch)
 }
 
 func (s *Scheduler) UpdateSettings(settings config.Settings) error {
@@ -185,54 +186,6 @@ func (s *Scheduler) UpdateSettings(settings config.Settings) error {
 	return nil
 }
 
-func (s *Scheduler) State() State {
-	if s == nil {
-		return StateExit
-	}
-
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.state
-}
-
-func (s *Scheduler) ChangeState(state State) {
-	if s == nil {
-		return
-	}
-
-	s.mu.Lock()
-	previous := s.state
-	if s.state != StateExit {
-		s.state = state
-	}
-	current := s.state
-	s.mu.Unlock()
-
-	if previous != current {
-		s.logger.Info("调度状态切换", "from", previous, "to", current)
-	}
-	s.signalStateChange()
-}
-
-func (s *Scheduler) advanceState(from State, to State) {
-	if s == nil {
-		return
-	}
-
-	s.mu.Lock()
-	previous := s.state
-	if s.state == from {
-		s.state = to
-	}
-	current := s.state
-	s.mu.Unlock()
-
-	if previous != current {
-		s.logger.Info("调度状态切换", "from", previous, "to", current)
-	}
-	s.signalStateChange()
-}
-
 func (s *Scheduler) SelectChannel(channelID int64) {
 	if s == nil {
 		return
@@ -241,7 +194,7 @@ func (s *Scheduler) SelectChannel(channelID int64) {
 	s.mu.Lock()
 	s.selectedChannelID = channelID
 	s.mu.Unlock()
-	s.ChangeState(StateChannelSwitch)
+	s.requestStep(StateChannelSwitch)
 }
 
 func (s *Scheduler) ClearSelectedChannel() {

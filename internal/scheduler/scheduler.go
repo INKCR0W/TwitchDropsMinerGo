@@ -158,6 +158,7 @@ type Scheduler struct {
 
 	mu                       sync.RWMutex
 	state                    State
+	pending                  pendingSteps
 	snapshot                 inventory.Snapshot
 	inventoryInitialized     bool
 	wantedGames              []domain.Game
@@ -177,9 +178,9 @@ type Scheduler struct {
 	maintenanceCancel        context.CancelFunc
 	userTopicUserID          int64
 
-	stateChanged chan struct{}
-	watchSignal  chan struct{}
-	wg           sync.WaitGroup
+	stepRequested chan struct{}
+	watchSignal   chan struct{}
+	wg            sync.WaitGroup
 }
 
 type dropEventMessage struct {
