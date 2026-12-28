@@ -94,6 +94,7 @@ func (s *Scheduler) logWantedGamesUpdate(previous []domain.Game, current []domai
 		}
 		s.logger.Info("游戏已移出规划列表", "game", gameName(game))
 	}
+	s.logSkippedPriorityGames()
 }
 
 func (s *Scheduler) logNoWatchableChannel(channels []domain.Channel) {

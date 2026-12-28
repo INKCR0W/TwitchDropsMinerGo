@@ -24,7 +24,7 @@ type smartGameCandidate struct {
 	topTier          bool
 }
 
-func computeSmartWantedGames(campaigns []*domain.DropsCampaign, now time.Time, nextHour time.Time, settings config.Settings) []domain.Game {
+func computeSmartWantedGames(campaigns []*domain.DropsCampaign, now time.Time, settings config.Settings) []domain.Game {
 	// 只有当所有 priority 游戏都留有足够富余时间时,才允许非 priority 游戏插队。
 	// 富余按绝对分钟数(而非比值)衡量,阈值可通过 smart_priority_safety_minutes 配置,
 	// 保证 priority 游戏可以晚挖但不会因插队而来不及完成。
@@ -36,9 +36,7 @@ func computeSmartWantedGames(campaigns []*domain.DropsCampaign, now time.Time, n
 	bestByGame := make(map[string]smartGameCandidate)
 	anyPriorityBelowSafety := false
 	for _, campaign := range campaigns {
-		if !campaignAllowed(campaign, settings) ||
-			!campaign.CanEarnWithin(now, nextHour, settings.EnableBadgesEmotes) ||
-			campaignCertainlyUnfinishable(campaign, now) {
+		if !campaignAllowed(campaign, settings) || campaignSkip(campaign, now, settings).reason != notSkipped {
 			continue
 		}
 

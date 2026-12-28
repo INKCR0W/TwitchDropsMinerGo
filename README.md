@@ -40,6 +40,8 @@ Linux 上容器默认以 root 运行，`runtime/` 里的配置和日志要用 `s
 
 配置文件 `runtime/settings.json` 自动生成，修改后重启生效，Docker 用 `docker compose restart miner`；格式写错时程序会指出位置并退出，不改动该文件。默认只挂 `priority` 中的游戏，**需要先填入游戏名**，或修改 `priority_mode`。
 
+大多数活动还需要先在 Twitch 的[掉宝活动页](https://www.twitch.tv/drops/campaigns)关联对应的游戏账号。`priority` 中的游戏没有可挂的活动时，日志会说明原因。
+
 | 字段 | 说明 |
 |---|---|
 | `priority` | 优先游戏名，按列表排序 |

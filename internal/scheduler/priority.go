@@ -52,17 +52,16 @@ func selectActiveCampaign(campaigns []*domain.DropsCampaign, now time.Time, chan
 func (s *Scheduler) computeWantedGames(now time.Time) []domain.Game {
 	settings := s.settingsCopy()
 	snapshot := s.snapshotCopy()
-	nextHour := now.Add(time.Hour)
 
 	campaigns := append([]*domain.DropsCampaign(nil), snapshot.Inventory...)
 	if settings.PriorityMode == config.SmartBalance {
-		return computeSmartWantedGames(campaigns, now, nextHour, settings)
+		return computeSmartWantedGames(campaigns, now, settings)
 	}
 
-	return computeLegacyWantedGames(campaigns, now, nextHour, settings)
+	return computeLegacyWantedGames(campaigns, now, settings)
 }
 
-func computeLegacyWantedGames(campaigns []*domain.DropsCampaign, now time.Time, nextHour time.Time, settings config.Settings) []domain.Game {
+func computeLegacyWantedGames(campaigns []*domain.DropsCampaign, now time.Time, settings config.Settings) []domain.Game {
 	if settings.PriorityMode != config.PriorityOnly {
 		switch settings.PriorityMode {
 		case config.EndingSoonest:
@@ -81,15 +80,12 @@ func computeLegacyWantedGames(campaigns []*domain.DropsCampaign, now time.Time, 
 
 	wanted := make([]domain.Game, 0)
 	for _, campaign := range campaigns {
-		if !campaignAllowed(campaign, settings) {
+		if !campaignAllowed(campaign, settings) ||
+			gameInList(campaign.Game, wanted) ||
+			campaignSkip(campaign, now, settings).reason != notSkipped {
 			continue
 		}
-		game := campaign.Game
-		if gameInList(game, wanted) ||
-			!campaign.CanEarnWithin(now, nextHour, settings.EnableBadgesEmotes) {
-			continue
-		}
-		wanted = append(wanted, game)
+		wanted = append(wanted, campaign.Game)
 	}
 	return wanted
 }

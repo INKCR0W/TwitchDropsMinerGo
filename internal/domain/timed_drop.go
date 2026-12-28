@@ -113,12 +113,6 @@ func (d *TimedDrop) baseCanEarn(now time.Time) bool {
 		now.Before(d.EndsAt)
 }
 
-func (d *TimedDrop) canEarnWithin(stamp time.Time, now time.Time) bool {
-	return d.baseEarnConditions() &&
-		d.EndsAt.After(now) &&
-		d.StartsAt.Before(stamp)
-}
-
 func (d *TimedDrop) baseEarnConditions() bool {
 	// reward 只有本地计数，不受普通掉宝等待服务端校准的推测分钟上限约束
 	return d != nil &&

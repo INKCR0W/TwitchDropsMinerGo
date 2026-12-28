@@ -61,20 +61,29 @@ func (c *DropsCampaign) BumpRewardMinutes(now time.Time, channel *Channel, enabl
 }
 
 func (c *DropsCampaign) CanEarnWithin(now time.Time, stamp time.Time, enableBadgesEmotes bool) bool {
-	if c == nil ||
-		!c.Eligible(enableBadgesEmotes) ||
-		!c.Valid ||
-		!c.EndsAt.After(now) ||
-		!c.StartsAt.Before(stamp) {
-		return false
+	opensAt, earnable := c.EarnableFrom(now)
+	return earnable && opensAt.Before(stamp) && c.Eligible(enableBadgesEmotes)
+}
+
+// EarnableFrom 返回活动最早可以挂的时刻，不看账号关联和徽章开关，没有还能挂的掉宝时 earnable 为 false
+func (c *DropsCampaign) EarnableFrom(now time.Time) (opensAt time.Time, earnable bool) {
+	if c.ExpiredAt(now) {
+		return time.Time{}, false
 	}
 
 	for _, drop := range c.Drops() {
-		if drop.canEarnWithin(stamp, now) {
-			return true
+		if !drop.baseEarnConditions() || !drop.EndsAt.After(now) {
+			continue
+		}
+		dropOpensAt := drop.StartsAt
+		if c.StartsAt.After(dropOpensAt) {
+			dropOpensAt = c.StartsAt
+		}
+		if !earnable || dropOpensAt.Before(opensAt) {
+			opensAt, earnable = dropOpensAt, true
 		}
 	}
-	return false
+	return opensAt, earnable
 }
 
 func (c *DropsCampaign) baseCanEarn(now time.Time, channel *Channel, enableBadgesEmotes bool, ignoreChannelStatus bool) bool {

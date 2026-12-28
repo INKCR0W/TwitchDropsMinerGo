@@ -155,6 +155,7 @@ type Scheduler struct {
 
 	rewardSaveWarning saveWarning
 	watchSaveWarning  saveWarning
+	explainedSkips    map[string]planSkip
 
 	mu                       sync.RWMutex
 	state                    State

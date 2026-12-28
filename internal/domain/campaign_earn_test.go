@@ -173,3 +173,45 @@ func TestRewardCampaignBumpMinutesStopsAtRequiredMinutes(t *testing.T) {
 		t.Fatalf("reward 本地分钟不应超过所需分钟: current=%d", drop.CurrentMinutes())
 	}
 }
+
+func TestCampaignEarnableFrom(t *testing.T) {
+	t.Parallel()
+
+	now := testTime()
+	started, soon, later, end := now.Add(-time.Hour), now.Add(time.Hour), now.Add(3*time.Hour), now.Add(5*time.Hour)
+	for name, test := range map[string]struct {
+		change func(*CampaignSpec)
+		want   time.Time
+	}{
+		"正在进行":         {change: func(*CampaignSpec) {}, want: started},
+		"活动比掉宝晚开始":     {change: func(spec *CampaignSpec) { spec.StartsAt = soon }, want: soon},
+		"首个掉宝已领取":      {change: func(spec *CampaignSpec) { spec.Drops[0].IsClaimed = true }, want: soon},
+		"首个掉宝已截止":      {change: func(spec *CampaignSpec) { spec.Drops[0].EndsAt = now }, want: soon},
+		"活动比掉宝早结束":     {change: func(spec *CampaignSpec) { spec.EndsAt = now }},
+		"Twitch 标为已结束": {change: func(spec *CampaignSpec) { spec.Status = "EXPIRED" }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			benefits := []Benefit{{ID: "benefit", Name: "Skin", Type: BenefitTypeDirectEntitlement}}
+			spec := CampaignSpec{ID: "campaign", Status: "ACTIVE", StartsAt: started, EndsAt: end, Drops: []TimedDropSpec{
+				{ID: "first", StartsAt: started, EndsAt: end, RequiredMinutes: 30, Benefits: benefits},
+				{ID: "second", StartsAt: soon, EndsAt: end, RequiredMinutes: 30, Benefits: benefits},
+				{ID: "third", StartsAt: later, EndsAt: end, RequiredMinutes: 30, Benefits: benefits},
+			}}
+			test.change(&spec)
+			campaign := mustCampaign(t, spec)
+
+			got, earnable := campaign.EarnableFrom(now)
+			if !got.Equal(test.want) || earnable != !test.want.IsZero() {
+				t.Fatalf("开放时刻不匹配: got=%s earnable=%t want=%s", got, earnable, test.want)
+			}
+			if campaign.CanEarnWithin(now, end, false) {
+				t.Fatal("未关联的活动不应视为可推进")
+			}
+			campaign.Linked = true
+			if campaign.CanEarnWithin(now, end, false) != earnable {
+				t.Fatalf("关联后是否可推进应与开放时刻一致: earnable=%t", earnable)
+			}
+		})
+	}
+}

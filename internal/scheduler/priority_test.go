@@ -29,6 +29,7 @@ func TestComputeWantedGamesHonorsPriorityExcludeAndWindow(t *testing.T) {
 	})
 	scheduler.snapshot = snapshotFromCampaigns(
 		mustCampaign(t, campaignSpec(now, "campaign-a", gameA, now.Add(-time.Hour), now.Add(4*time.Hour), nil)),
+		mustCampaign(t, campaignSpec(now, "campaign-a-second", gameA, now.Add(-time.Hour), now.Add(4*time.Hour), nil)),
 		mustCampaign(t, campaignSpec(now, "campaign-b", gameB, now.Add(-time.Hour), now.Add(2*time.Hour), nil)),
 		mustCampaign(t, campaignSpec(now, "campaign-ignored", gameIgnored, now.Add(-time.Hour), now.Add(2*time.Hour), nil)),
 		mustCampaign(t, campaignSpec(now, "campaign-later", gameLater, now.Add(2*time.Hour), now.Add(4*time.Hour), nil)),
