@@ -9,10 +9,10 @@ import (
 func TestParseAvailableDropsTreatsErrorResponseAsUnknown(t *testing.T) {
 	t.Parallel()
 
-	// GQL 层遇到 server error 会把出错路径填成 null 并当作成功返回
+	// GQL 层把 failed integrity check 连同部分数据当作成功返回
 	response := gql.Response{
 		Data:   map[string]any{"channel": nil},
-		Errors: []gql.ResponseError{{Message: "server error", Path: []any{"channel"}}},
+		Errors: []gql.ResponseError{{Message: "failed integrity check", Path: []any{"channel"}}},
 	}
 
 	ids, err := parseAvailableDropsResponse(response)

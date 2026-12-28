@@ -176,6 +176,37 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
+// convertRewardCampaigns 按当前时间和本地分钟数把奖励活动换算成普通活动的结构
+func (r *Refresher) convertRewardCampaigns(campaigns []map[string]any, now time.Time) map[string]any {
+	completedRewardIDs, rewardProgressMinutes := r.rewardProgressState()
+	payload := make(map[string]any)
+	seen := make(map[string]struct{})
+	for _, campaign := range campaigns {
+		campaignID := rewardCampaignIDPrefix + stringValue(campaign, "id")
+		if _, completed := completedRewardIDs[campaignID]; completed {
+			continue
+		}
+
+		converted, ok, err := rewardCampaignToDropCampaignWithProgress(campaign, now, rewardProgressMinutes[campaignID])
+		if err != nil {
+			r.logger.Warn("跳过无法解析的 reward campaign", "campaign_id", stringValue(campaign, "id"), "error", err)
+			continue
+		}
+		if !ok {
+			continue
+		}
+		if _, exists := seen[campaignID]; exists {
+			continue
+		}
+		seen[campaignID] = struct{}{}
+		if !isApplicableStatus(stringValue(converted, "status")) {
+			continue
+		}
+		payload[campaignID] = converted
+	}
+	return payload
+}
+
 func collectRewardCampaigns(root map[string]any) ([]map[string]any, error) {
 	if len(root) == 0 {
 		return nil, nil
@@ -201,7 +232,7 @@ func collectRewardCampaigns(root map[string]any) ([]map[string]any, error) {
 	return campaigns, nil
 }
 
-func isApplicableRewardStatus(status string) bool {
+func isApplicableStatus(status string) bool {
 	switch strings.ToUpper(strings.TrimSpace(status)) {
 	case "ACTIVE", "UPCOMING":
 		return true

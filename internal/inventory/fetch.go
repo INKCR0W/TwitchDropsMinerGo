@@ -3,27 +3,27 @@ package inventory
 import (
 	"context"
 	"fmt"
-	"strconv"
-	"strings"
+	"slices"
 	"time"
 
 	"twitchdropsminergo/internal/gql"
 )
 
+// campaignEnvelope 是活动列表中的一个条目，Missing 为其中没有查到、要由详情补上的字段
 type campaignEnvelope struct {
-	ID   string
-	Data map[string]any
-}
-
-type campaignChunkResult struct {
-	Data map[string]any
-	Err  error
+	ID      string
+	Data    map[string]any
+	Missing []string
 }
 
 func (r *Refresher) fetchInventoryPayload(ctx context.Context) (map[string]any, map[string]time.Time, error) {
 	response, err := r.gqlClient.Do(ctx, gql.MustLookup(gql.OperationInventory))
-	if err != nil {
+	// 进度和领取状态没有别处可补，缺失时可能把领过的掉宝当成没领
+	if gql.IsIncomplete(err, "currentUser.inventory.dropCampaignsInProgress", "currentUser.inventory.gameEventDrops") {
 		return nil, nil, fmt.Errorf("请求 Inventory 失败: %w", err)
+	}
+	if err != nil {
+		r.logger.Warn("Inventory 响应中有部分内容没查到，使用其余数据", "error", err)
 	}
 
 	inventoryRoot, err := nestedValue(response.Data, "currentUser", "inventory")
@@ -58,9 +58,9 @@ func (r *Refresher) fetchInventoryPayload(ctx context.Context) (map[string]any, 
 }
 
 func (r *Refresher) fetchAvailableCampaigns(ctx context.Context) ([]campaignEnvelope, error) {
-	response, err := r.gqlClient.Do(ctx, gql.MustLookup(gql.OperationCampaigns))
-	if err != nil {
-		return nil, fmt.Errorf("请求 Campaigns 失败: %w", err)
+	response, queryErr := r.gqlClient.Do(ctx, gql.MustLookup(gql.OperationCampaigns))
+	if gql.IsMissing(queryErr, "currentUser.dropCampaigns") {
+		return nil, fmt.Errorf("请求 Campaigns 失败: %w", queryErr)
 	}
 
 	campaignsRoot, err := nestedValue(response.Data, "currentUser", "dropCampaigns")
@@ -68,17 +68,18 @@ func (r *Refresher) fetchAvailableCampaigns(ctx context.Context) ([]campaignEnve
 		return nil, fmt.Errorf("解析 Campaigns 响应失败: %w", err)
 	}
 
-	if campaignsRoot == nil {
-		return nil, nil
-	}
-	campaignList, err := asSlice(campaignsRoot, "Campaigns.currentUser.dropCampaigns")
-	if err != nil {
-		return nil, err
+	var campaignList []any
+	if campaignsRoot != nil {
+		if campaignList, err = asSlice(campaignsRoot, "Campaigns.currentUser.dropCampaigns"); err != nil {
+			return nil, err
+		}
 	}
 
-	applicableStatuses := map[string]struct{}{
-		"ACTIVE":   {},
-		"UPCOMING": {},
+	if queryErr != nil {
+		if len(campaignList) > 0 && !slices.ContainsFunc(campaignList, func(item any) bool { return item != nil }) {
+			return nil, fmt.Errorf("活动列表的 %d 个条目都没有查到: %w", len(campaignList), queryErr)
+		}
+		r.logger.Warn("Campaigns 响应中有部分内容没查到，使用其余数据", "error", queryErr)
 	}
 
 	availableCampaigns := make([]campaignEnvelope, 0, len(campaignList))
@@ -90,7 +91,13 @@ func (r *Refresher) fetchAvailableCampaigns(ctx context.Context) ([]campaignEnve
 		if err != nil {
 			return nil, err
 		}
-		if _, ok := applicableStatuses[strings.ToUpper(stringValue(campaignData, "status"))]; !ok {
+		var missing []string
+		for _, field := range listedCampaignFields {
+			if gql.IsIncomplete(queryErr, fmt.Sprintf("currentUser.dropCampaigns.%d.%s", index, field)) {
+				missing = append(missing, field)
+			}
+		}
+		if !isApplicableStatus(stringValue(campaignData, "status")) && !slices.Contains(missing, "status") {
 			continue
 		}
 
@@ -100,18 +107,26 @@ func (r *Refresher) fetchAvailableCampaigns(ctx context.Context) ([]campaignEnve
 		}
 
 		availableCampaigns = append(availableCampaigns, campaignEnvelope{
-			ID:   campaignID,
-			Data: cloneMap(campaignData),
+			ID:      campaignID,
+			Data:    cloneMap(campaignData),
+			Missing: missing,
 		})
 	}
 
 	return availableCampaigns, nil
 }
 
-func (r *Refresher) fetchRewardCampaigns(ctx context.Context, now time.Time) (map[string]any, error) {
+func (r *Refresher) fetchRewardCampaigns(ctx context.Context) ([]map[string]any, error) {
 	response, err := r.gqlClient.Do(ctx, gql.MustLookup(gql.OperationRewardCampaigns))
-	if err != nil {
+	required := make([]string, 0, 2*len(rewardCampaignKeys))
+	for _, key := range rewardCampaignKeys {
+		required = append(required, key, "currentUser."+key)
+	}
+	if gql.IsIncomplete(err, required...) {
 		return nil, fmt.Errorf("请求 RewardCampaigns 失败: %w", err)
+	}
+	if err != nil {
+		r.logger.Warn("RewardCampaigns 响应中有部分内容没查到，使用其余数据", "error", err)
 	}
 
 	data, err := asMap(response.Data, "RewardCampaigns.data")
@@ -119,164 +134,15 @@ func (r *Refresher) fetchRewardCampaigns(ctx context.Context, now time.Time) (ma
 		return nil, fmt.Errorf("解析 RewardCampaigns 响应失败: %w", err)
 	}
 
-	roots := []map[string]any{data}
-	if currentUser := optionalMap(data["currentUser"]); len(currentUser) > 0 {
-		roots = append(roots, currentUser)
-	}
-
-	completedRewardIDs, rewardProgressMinutes := r.rewardProgressState()
-	rewardPayload := make(map[string]any)
-	seen := make(map[string]struct{})
-	for _, root := range roots {
-		campaigns, err := collectRewardCampaigns(root)
-		if err != nil {
-			return nil, err
-		}
-		for _, campaign := range campaigns {
-			campaignID := rewardCampaignIDPrefix + stringValue(campaign, "id")
-			if _, completed := completedRewardIDs[campaignID]; completed {
-				continue
-			}
-
-			converted, ok, err := rewardCampaignToDropCampaignWithProgress(campaign, now, rewardProgressMinutes[campaignID])
-			if err != nil {
-				r.logger.Warn("跳过无法解析的 reward campaign", "campaign_id", stringValue(campaign, "id"), "error", err)
-				continue
-			}
-			if !ok {
-				continue
-			}
-			convertedID := stringValue(converted, "id")
-			if _, exists := seen[convertedID]; exists {
-				continue
-			}
-			seen[convertedID] = struct{}{}
-			if !isApplicableRewardStatus(stringValue(converted, "status")) {
-				continue
-			}
-			rewardPayload[convertedID] = converted
-		}
-	}
-
-	return rewardPayload, nil
-}
-
-func (r *Refresher) fetchCampaignDetails(ctx context.Context, userID int64, inventoryPayload map[string]any, availableCampaigns []campaignEnvelope) (map[string]any, error) {
-	if len(availableCampaigns) == 0 {
-		return cloneMap(inventoryPayload), nil
-	}
-
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	chunks := splitCampaignChunks(availableCampaigns, r.chunkSize)
-	results := make(chan campaignChunkResult, len(chunks))
-	for _, chunk := range chunks {
-		chunk := chunk
-		go func() {
-			data, err := r.fetchCampaignChunk(ctx, userID, chunk)
-			results <- campaignChunkResult{Data: data, Err: err}
-		}()
-	}
-
-	mergedPayload := cloneMap(inventoryPayload)
-	var firstErr error
-	for range chunks {
-		result := <-results
-		if result.Err != nil {
-			if firstErr == nil {
-				firstErr = result.Err
-				cancel()
-			}
-			continue
-		}
-
-		if firstErr != nil {
-			continue
-		}
-
-		mergedPayload, firstErr = mergeMaps(mergedPayload, result.Data)
-		if firstErr != nil {
-			cancel()
-		}
-	}
-
-	if firstErr != nil {
-		return nil, firstErr
-	}
-
-	return mergedPayload, nil
-}
-
-func (r *Refresher) fetchCampaignChunk(ctx context.Context, userID int64, chunk []campaignEnvelope) (map[string]any, error) {
-	operations := make([]gql.Operation, 0, len(chunk))
-	for _, campaign := range chunk {
-		operation, err := gql.MustLookup(gql.OperationCampaignDetails).WithVariables(map[string]any{
-			"channelLogin": strconv.FormatInt(userID, 10),
-			"dropID":       campaign.ID,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("构造 CampaignDetails 请求失败: %w", err)
-		}
-		operations = append(operations, operation)
-	}
-
-	responses, err := r.gqlClient.DoBatch(ctx, operations)
+	campaigns, err := collectRewardCampaigns(data)
 	if err != nil {
-		return nil, fmt.Errorf("请求 CampaignDetails 失败: %w", err)
+		return nil, err
 	}
-
-	detailsPayload := make(map[string]any, len(chunk))
-	for index, response := range responses {
-		campaignValue, err := nestedValue(response.Data, "user", "dropCampaign")
-		if err != nil {
-			return nil, fmt.Errorf("解析 CampaignDetails[%d] 响应失败: %w", index, err)
-		}
-		campaignData, err := asMap(campaignValue, fmt.Sprintf("CampaignDetails[%d].user.dropCampaign", index))
-		if err != nil {
-			return nil, err
-		}
-
-		campaignID := stringValue(campaignData, "id")
-		if campaignID == "" {
-			return nil, fmt.Errorf("CampaignDetails[%d].user.dropCampaign.id 不能为空", index)
-		}
-		detailsPayload[campaignID] = cloneMap(campaignData)
-	}
-
-	availablePayload := make(map[string]any, len(chunk))
-	for _, campaign := range chunk {
-		availablePayload[campaign.ID] = cloneMap(campaign.Data)
-	}
-
-	mergedChunk, err := mergeMaps(availablePayload, detailsPayload)
+	userCampaigns, err := collectRewardCampaigns(optionalMap(data["currentUser"]))
 	if err != nil {
-		return nil, fmt.Errorf("合并 Campaigns 与 CampaignDetails 数据失败: %w", err)
+		return nil, err
 	}
-
-	return mergedChunk, nil
-}
-
-func splitCampaignChunks(campaigns []campaignEnvelope, chunkSize int) [][]campaignEnvelope {
-	if len(campaigns) == 0 {
-		return nil
-	}
-	if chunkSize <= 0 {
-		chunkSize = defaultChunkSize
-	}
-
-	chunks := make([][]campaignEnvelope, 0, (len(campaigns)+chunkSize-1)/chunkSize)
-	for start := 0; start < len(campaigns); start += chunkSize {
-		end := start + chunkSize
-		if end > len(campaigns) {
-			end = len(campaigns)
-		}
-		chunk := make([]campaignEnvelope, end-start)
-		copy(chunk, campaigns[start:end])
-		chunks = append(chunks, chunk)
-	}
-
-	return chunks
+	return append(campaigns, userCampaigns...), nil
 }
 
 func campaignsByID(values []any) (map[string]any, error) {

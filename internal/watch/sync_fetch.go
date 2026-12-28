@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strconv"
@@ -98,18 +99,13 @@ func (t *Tracker) fetchChannel(ctx context.Context, spec channelSpec) (fetchedCh
 	}
 
 	response, err = t.gqlClient.Do(ctx, available)
-	if err != nil {
-		return fetched, nil
+	if err == nil {
+		fetched.Stream.OfferedCampaignIDs, err = parseAvailableDropsResponse(response)
 	}
-
-	campaignIDs, err := parseAvailableDropsResponse(response)
 	if err != nil {
 		// 保留已确认的在线 stream, 不能因为查不到可推进活动就把频道判为离线
-		t.logger.Warn("解析 AvailableDrops 失败，保留在线状态", "channel_id", spec.ID, "error", err)
-		return fetched, nil
+		t.logger.Warn("没有查到可推进的活动，保留在线状态", "channel_id", spec.ID, "error", err)
 	}
-
-	fetched.Stream.OfferedCampaignIDs = campaignIDs
 	return fetched, nil
 }
 
@@ -125,29 +121,34 @@ func (t *Tracker) fillOfferedCampaigns(ctx context.Context, specs []channelSpec,
 		operations = append(operations, operation)
 	}
 
-	responses, err := t.gqlClient.DoBatch(ctx, operations)
+	results, err := t.gqlClient.DoBatch(ctx, operations)
 	if err != nil {
 		t.logger.Warn("批量请求 AvailableDrops 失败，保留在线状态", "channel_count", len(specs), "error", err)
 		return nil
 	}
-	if len(responses) != len(operations) {
-		t.logger.Warn("AvailableDrops batch 响应数量不匹配，保留在线状态", "requested", len(operations), "received", len(responses))
+	if len(results) != len(operations) {
+		t.logger.Warn("AvailableDrops batch 响应数量不匹配，保留在线状态", "requested", len(operations), "received", len(results))
 		return nil
 	}
 
-	for index, response := range responses {
-		campaignIDs, err := parseAvailableDropsResponse(response)
-		if err != nil {
-			t.logger.Warn("解析 AvailableDrops 失败，保留在线状态", "channel_id", specs[index].ID, "error", err)
+	var failures []error
+	for index, result := range results {
+		spec := specs[index]
+		campaignIDs, err := parseAvailableDropsResponse(result.Response)
+		if err = cmp.Or(result.Err, err); err != nil {
+			failures = append(failures, fmt.Errorf("频道 %d: %w", spec.ID, err))
 			continue
 		}
 
-		result := fetched[specs[index].ID]
-		if result.Stream == nil {
+		channel := fetched[spec.ID]
+		if channel.Stream == nil {
 			continue
 		}
-		result.Stream.OfferedCampaignIDs = campaignIDs
-		fetched[specs[index].ID] = result
+		channel.Stream.OfferedCampaignIDs = campaignIDs
+		fetched[spec.ID] = channel
+	}
+	if len(failures) > 0 {
+		t.logger.Warn("部分频道没有查到可推进的活动，保留在线状态", "channel_count", len(failures), "first_error", failures[0])
 	}
 
 	return nil

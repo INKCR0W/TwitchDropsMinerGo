@@ -43,8 +43,8 @@ func parseGetStreamInfoResponse(spec channelSpec, response gql.Response) (fetche
 }
 
 func parseAvailableDropsResponse(response gql.Response) ([]string, error) {
-	// 出错时 GQL 层会把出错路径填成 null, 那不是"此频道无掉宝可拿", 只能当作未知
-	if len(response.Errors) > 0 || response.Error != "" {
+	// 带 failed integrity check 的响应也算成功, 其中的 null 不是"此频道无掉宝可拿", 只能当作未知
+	if len(response.Errors) > 0 {
 		return nil, nil
 	}
 

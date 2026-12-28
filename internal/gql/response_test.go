@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -29,8 +30,8 @@ func TestClientTurnsServerErrorPathIntoNil(t *testing.T) {
 	}
 
 	response, err := client.Do(context.Background(), MustLookup(OperationCampaigns))
-	if err != nil {
-		t.Fatalf("Do 返回错误: %v", err)
+	if !IsRequestError(err) || !strings.Contains(err.Error(), "server error (currentUser.dropCampaigns.1)") {
+		t.Fatalf("应返回带出错路径的 RequestError，实际为 %v", err)
 	}
 
 	data, ok := response.Data.(map[string]any)
@@ -103,8 +104,9 @@ func TestClientNullifiesAllServerErrorPaths(t *testing.T) {
 	}
 
 	response, err := client.Do(context.Background(), MustLookup(OperationCampaigns))
-	if err != nil {
-		t.Fatalf("纯 server error path 应被降级处理: %v", err)
+	const wantMessage = "server error (currentUser.dropCampaigns.0); server error (currentUser.dropCampaigns.2)，共 2 处错误"
+	if !IsRequestError(err) || !strings.Contains(err.Error(), wantMessage) {
+		t.Fatalf("应返回 RequestError 并说明各处错误，实际为 %v", err)
 	}
 	data := response.Data.(map[string]any)
 	currentUser := data["currentUser"].(map[string]any)

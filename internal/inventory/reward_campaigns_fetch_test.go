@@ -37,10 +37,11 @@ func TestFetchRewardCampaignsDeduplicatesTopLevelAndCurrentUserCampaigns(t *test
 		t.Fatalf("NewRefresher 返回错误: %v", err)
 	}
 
-	payload, err := refresher.fetchRewardCampaigns(context.Background(), now)
+	campaigns, err := refresher.fetchRewardCampaigns(context.Background())
 	if err != nil {
 		t.Fatalf("fetchRewardCampaigns 返回错误: %v", err)
 	}
+	payload := refresher.convertRewardCampaigns(campaigns, now)
 	if len(payload) != 1 {
 		t.Fatalf("同一个 reward campaign 在多个字段出现时应去重: %#v", payload)
 	}
@@ -76,10 +77,11 @@ func TestFetchRewardCampaignsSkipsDuplicateAfterInvalidCampaign(t *testing.T) {
 		t.Fatalf("NewRefresher 返回错误: %v", err)
 	}
 
-	payload, err := refresher.fetchRewardCampaigns(context.Background(), now)
+	campaigns, err := refresher.fetchRewardCampaigns(context.Background())
 	if err != nil {
 		t.Fatalf("fetchRewardCampaigns 返回错误: %v", err)
 	}
+	payload := refresher.convertRewardCampaigns(campaigns, now)
 	if len(payload) != 1 {
 		t.Fatalf("无效重复项不应屏蔽后续有效项: %#v", payload)
 	}

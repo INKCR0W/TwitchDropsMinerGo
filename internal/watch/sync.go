@@ -47,6 +47,7 @@ func (t *Tracker) SyncChannels(ctx context.Context, channelIDs ...int64) error {
 	}
 
 	fetched := make(map[int64]fetchedChannel, len(specs))
+	failures := make(map[int64]error)
 	for _, chunk := range chunkSpecs(specs, t.batchSize) {
 		operations := make([]gql.Operation, 0, len(chunk))
 		for _, spec := range chunk {
@@ -59,24 +60,29 @@ func (t *Tracker) SyncChannels(ctx context.Context, channelIDs ...int64) error {
 			operations = append(operations, operation)
 		}
 
-		responses, err := t.gqlClient.DoBatch(ctx, operations)
+		results, err := t.gqlClient.DoBatch(ctx, operations)
 		if err != nil {
 			return fmt.Errorf("批量请求 GetStreamInfo 失败: %w", err)
 		}
-		if len(responses) != len(operations) {
-			return fmt.Errorf("GetStreamInfo batch 响应数量不匹配: 请求 %d 个，响应 %d 个", len(operations), len(responses))
+		if len(results) != len(operations) {
+			return fmt.Errorf("GetStreamInfo batch 响应数量不匹配: 请求 %d 个，响应 %d 个", len(operations), len(results))
 		}
 
 		pendingDrops := make([]channelSpec, 0, len(chunk))
-		for index, response := range responses {
-			result, err := parseGetStreamInfoResponse(chunk[index], response)
-			if err != nil {
-				t.logger.Warn("跳过无法解析的 GetStreamInfo 响应", "channel_id", chunk[index].ID, "login", chunk[index].Login, "error", err)
+		for index, result := range results {
+			spec := chunk[index]
+			if result.Err != nil {
+				failures[spec.ID] = result.Err
 				continue
 			}
-			fetched[chunk[index].ID] = result
-			if result.Stream != nil {
-				pendingDrops = append(pendingDrops, chunk[index])
+			channel, err := parseGetStreamInfoResponse(spec, result.Response)
+			if err != nil {
+				failures[spec.ID] = err
+				continue
+			}
+			fetched[spec.ID] = channel
+			if channel.Stream != nil {
+				pendingDrops = append(pendingDrops, spec)
 			}
 		}
 
@@ -87,12 +93,16 @@ func (t *Tracker) SyncChannels(ctx context.Context, channelIDs ...int64) error {
 		}
 	}
 
+	if len(fetched) == 0 {
+		return fmt.Errorf("%d 个频道的直播信息都没有查到: %w", len(specs), failures[specs[0].ID])
+	}
+
 	for _, spec := range specs {
-		result, ok := fetched[spec.ID]
-		if !ok {
+		if err := failures[spec.ID]; err != nil {
+			t.logger.Warn("没有查到直播信息，保留频道原状态", "channel_id", spec.ID, "login", spec.Login, "error", err)
 			continue
 		}
-		t.applyFetched(spec.ID, spec.Epoch, result)
+		t.applyFetched(spec.ID, spec.Epoch, fetched[spec.ID])
 	}
 
 	return nil

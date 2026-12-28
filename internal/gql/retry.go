@@ -2,13 +2,14 @@ package gql
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"strconv"
 	"time"
 
 	"twitchdropsminergo/internal/httpclient"
 )
+
+const persistedQueryNotFound = "PersistedQueryNotFound"
 
 func DefaultBackoffConfig() httpclient.BackoffConfig {
 	config := httpclient.DefaultBackoffConfig()
@@ -35,23 +36,26 @@ func retryAfterDelay(header http.Header) time.Duration {
 	return 0
 }
 
-func retryExhaustedError(responses []Response, attempts int) error {
-	var responseErrors []ResponseError
-	operation := ""
-	for index := range responses {
-		if operation == "" {
-			operation = operationName(responses[index])
-		}
-		if len(responses[index].Errors) > 0 {
-			responseErrors = responses[index].Errors
-			break
+// retryCause 返回需要重发整个请求的错误，没有时返回 nil
+func retryCause(responses []Response, allowSingleRetry bool) *ResponseError {
+	for _, response := range responses {
+		for index := range response.Errors {
+			responseError := &response.Errors[index]
+			switch responseError.Message {
+			case "service timeout", "request cancelled", "service unavailable", "context deadline exceeded":
+				return responseError
+			default:
+				if allowSingleRetry && responseError.retriesOnce() {
+					return responseError
+				}
+			}
 		}
 	}
-	return &RequestError{
-		Operation: operation,
-		Message:   fmt.Sprintf("GQL 请求重试 %d 次仍未成功", attempts),
-		Errors:    append([]ResponseError(nil), responseErrors...),
-	}
+	return nil
+}
+
+func (e ResponseError) retriesOnce() bool {
+	return e.Message == "service error" || e.Message == persistedQueryNotFound
 }
 
 func sleepContext(ctx context.Context, delay time.Duration) error {

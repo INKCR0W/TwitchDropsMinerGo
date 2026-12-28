@@ -26,7 +26,7 @@ type claimBackend struct {
 	noClaimID   bool
 	rejection   string
 	requestErr  error
-	serverError bool
+	checkFailed bool
 	claimed     bool
 	requests    int
 }
@@ -83,10 +83,10 @@ func (b *claimBackend) Do(_ context.Context, operation gql.Operation) (gql.Respo
 	if b.requestErr != nil {
 		return gql.Response{}, b.requestErr
 	}
-	if b.serverError {
+	if b.checkFailed {
 		return gql.Response{
 			Data:   map[string]any{"claimDropRewards": nil},
-			Errors: []gql.ResponseError{{Message: "server error", Path: []any{"claimDropRewards"}}},
+			Errors: []gql.ResponseError{{Message: "failed integrity check", Path: []any{"claimDropRewards"}}},
 		}, nil
 	}
 	rewards := map[string]any{"status": b.rejection}

@@ -25,7 +25,7 @@ var (
 
 type GQLClient interface {
 	Do(context.Context, gql.Operation) (gql.Response, error)
-	DoBatch(context.Context, []gql.Operation) ([]gql.Response, error)
+	DoBatch(context.Context, []gql.Operation) ([]gql.BatchResult, error)
 }
 
 // HTTPClient 获取直播播放列表并请求视频分片，不经过 GQL

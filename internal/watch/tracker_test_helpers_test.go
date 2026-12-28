@@ -74,11 +74,19 @@ func (f *fakeGQLClient) Do(ctx context.Context, operation gql.Operation) (gql.Re
 	return f.doFunc(ctx, operation)
 }
 
-func (f *fakeGQLClient) DoBatch(ctx context.Context, operations []gql.Operation) ([]gql.Response, error) {
+func (f *fakeGQLClient) DoBatch(ctx context.Context, operations []gql.Operation) ([]gql.BatchResult, error) {
 	if f.doBatchFunc == nil {
 		return nil, nil
 	}
-	return f.doBatchFunc(ctx, operations)
+	responses, err := f.doBatchFunc(ctx, operations)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]gql.BatchResult, len(responses))
+	for index, response := range responses {
+		results[index].Response = response
+	}
+	return results, nil
 }
 
 type fakeHTTPClient struct {

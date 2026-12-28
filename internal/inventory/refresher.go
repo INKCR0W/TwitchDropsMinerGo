@@ -18,7 +18,7 @@ const defaultChunkSize = 20
 
 type GQLClient interface {
 	Do(context.Context, gql.Operation) (gql.Response, error)
-	DoBatch(context.Context, []gql.Operation) ([]gql.Response, error)
+	DoBatch(context.Context, []gql.Operation) ([]gql.BatchResult, error)
 }
 
 type AuthState interface {
@@ -55,6 +55,9 @@ type Refresher struct {
 	rewardProgressMinutes map[string]int
 	now                   func() time.Time
 	chunkSize             int
+	// 最近一次查到的数据，只在 Refresh 中读写，其中活动只存列表与详情合并后完整的
+	knownCampaigns  map[string]map[string]any
+	rewardCampaigns []map[string]any
 }
 
 func NewRefresher(options Options) (*Refresher, error) {
@@ -150,6 +153,7 @@ func cloneIntMap(values map[string]int) map[string]int {
 	return cloned
 }
 
+// Refresh 拉取并合并库存数据，不能并发调用
 func (r *Refresher) Refresh(ctx context.Context, options RefreshOptions) (Snapshot, error) {
 	if r == nil {
 		return Snapshot{}, fmt.Errorf("inventory 刷新器未初始化")
@@ -183,11 +187,16 @@ func (r *Refresher) Refresh(ctx context.Context, options RefreshOptions) (Snapsh
 		return Snapshot{}, err
 	}
 
-	rewardPayload, err := r.fetchRewardCampaigns(ctx, now)
-	if err != nil {
-		return Snapshot{}, err
+	rewardCampaigns, err := r.fetchRewardCampaigns(ctx)
+	switch {
+	case ctx.Err() != nil:
+		return Snapshot{}, ctx.Err()
+	case err != nil:
+		r.logger.Warn("没有查到奖励活动，沿用上次的数据", "campaign_count", len(r.rewardCampaigns), "error", err)
+	default:
+		r.rewardCampaigns = rewardCampaigns
 	}
-	mergedPayload, err = mergeMaps(mergedPayload, rewardPayload)
+	mergedPayload, err = mergeMaps(mergedPayload, r.convertRewardCampaigns(r.rewardCampaigns, now))
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("合并 RewardCampaigns 数据失败: %w", err)
 	}

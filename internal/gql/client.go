@@ -62,10 +62,10 @@ type ResponseError struct {
 	Path    []any  `json:"path,omitempty"`
 }
 
-type RequestError struct {
-	Operation string
-	Message   string
-	Errors    []ResponseError
+// BatchResult 是批量请求中一个条目的结果，两个字段的含义与 Do 的返回值相同
+type BatchResult struct {
+	Response Response
+	Err      error
 }
 
 func NewClient(options ClientOptions) (*Client, error) {
@@ -131,33 +131,34 @@ func NewClient(options ClientOptions) (*Client, error) {
 	}, nil
 }
 
+// Do 遇到重试后仍未解决的响应错误时返回 *RequestError，同时返回查到的部分数据
 func (c *Client) Do(ctx context.Context, operation Operation) (Response, error) {
-	responses, err := c.do(ctx, operation, true)
-	if err != nil {
-		return Response{}, err
-	}
-
-	return responses[0], nil
+	return c.doSingle(ctx, operation)
 }
 
 func (c *Client) DoRaw(ctx context.Context, query RawQuery) (Response, error) {
-	responses, err := c.do(ctx, query, true)
+	return c.doSingle(ctx, query)
+}
+
+func (c *Client) doSingle(ctx context.Context, payload any) (Response, error) {
+	results, err := c.do(ctx, payload, true)
 	if err != nil {
 		return Response{}, err
 	}
 
-	return responses[0], nil
+	return results[0].Response, results[0].Err
 }
 
-func (c *Client) DoBatch(ctx context.Context, operations []Operation) ([]Response, error) {
+// DoBatch 只在整批请求失败时返回错误，单个条目的错误在对应的 BatchResult 中
+func (c *Client) DoBatch(ctx context.Context, operations []Operation) ([]BatchResult, error) {
 	if len(operations) == 0 {
-		return []Response{}, nil
+		return nil, nil
 	}
 
 	return c.do(ctx, operations, false)
 }
 
-func (c *Client) do(ctx context.Context, payload any, single bool) ([]Response, error) {
+func (c *Client) do(ctx context.Context, payload any, single bool) ([]BatchResult, error) {
 	if c == nil {
 		return nil, fmt.Errorf("GQL 客户端未初始化")
 	}
@@ -236,23 +237,15 @@ func (c *Client) do(ctx context.Context, payload any, single bool) ([]Response, 
 			}
 		}
 
-		retry, consumeSingleRetry, minimumDelay, err := c.handleResponses(responses, allowSingleRetry)
-		if err != nil {
-			return nil, err
-		}
-		if !retry {
-			return responses, nil
-		}
-		if consumeSingleRetry {
-			allowSingleRetry = false
-		}
-		if attempt >= c.maxAttempts {
-			return nil, retryExhaustedError(responses, c.maxAttempts)
+		cause := retryCause(responses, allowSingleRetry)
+		if cause == nil || attempt >= c.maxAttempts {
+			return c.resolveResponses(responses, attempt-1), nil
 		}
 
 		delay := backoff.Next()
-		if minimumDelay > delay {
-			delay = minimumDelay
+		if cause.retriesOnce() {
+			allowSingleRetry = false
+			delay = max(delay, forcedRetryDelay)
 		}
 		if err := c.sleep(ctx, delay); err != nil {
 			return nil, err
