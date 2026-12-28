@@ -10,7 +10,6 @@ import (
 	"twitchdropsminergo/internal/auth"
 	"twitchdropsminergo/internal/config"
 	"twitchdropsminergo/internal/domain"
-	"twitchdropsminergo/internal/gql"
 	"twitchdropsminergo/internal/inventory"
 	"twitchdropsminergo/internal/rewards"
 )
@@ -72,43 +71,6 @@ func TestHandleInventoryFetchAddsUserTopics(t *testing.T) {
 		if !slices.Contains(added, expected) {
 			t.Fatalf("缺少用户 topic %q, got=%#v", expected, added)
 		}
-	}
-}
-
-func TestHandleGamesUpdateContinuesAfterClaimSweepTimeout(t *testing.T) {
-	t.Parallel()
-
-	now := testTime()
-	game := domain.Game{ID: 1, Name: "Timeout Game"}
-	campaign := mustCampaign(t, campaignSpec(now, "campaign-timeout", game, now.Add(-time.Hour), now.Add(2*time.Hour), nil))
-	drop := campaign.Drop("campaign-timeout-drop")
-	if drop == nil {
-		t.Fatal("期望测试 campaign 包含 drop")
-	} else {
-		drop.UpdateClaim(drop.GenerateClaimID(42))
-	}
-
-	scheduler := newTestScheduler(t, testSchedulerOptions{
-		authState:         &fakeAuthState{snapshot: auth.Snapshot{UserID: 42}},
-		claimSweepTimeout: 5 * time.Millisecond,
-		gqlClient: &fakeGQLClient{
-			doFunc: func(ctx context.Context, operation gql.Operation) (gql.Response, error) {
-				if operation.OperationName != "DropsPage_ClaimDropRewards" {
-					return gql.Response{}, nil
-				}
-				<-ctx.Done()
-				return gql.Response{}, ctx.Err()
-			},
-		},
-	})
-	scheduler.state = StateGamesUpdate
-	scheduler.snapshot = snapshotFromCampaigns(campaign)
-
-	if err := scheduler.handleGamesUpdate(context.Background()); err != nil {
-		t.Fatalf("handleGamesUpdate 返回错误: %v", err)
-	}
-	if scheduler.State() != StateChannelsCleanup {
-		t.Fatalf("认领超时后仍应进入 CHANNELS_CLEANUP: %s", scheduler.State())
 	}
 }
 

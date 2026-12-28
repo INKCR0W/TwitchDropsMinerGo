@@ -22,9 +22,10 @@ const (
 	DefaultProgressDelay     = 15 * time.Second
 	DefaultMaintenanceReload = 20 * time.Minute
 	DefaultErrorRetryDelay   = time.Minute
-	DefaultClaimSweepTimeout = 30 * time.Second
 	DefaultRewardPruneGrace  = 7 * 24 * time.Hour
 	defaultDirectoryLimit    = 20
+	// 认领或删除通知一次操作的时间上限，含 HTTP 重试，按 connection_quality 倍增
+	baseMutationTimeout = 30 * time.Second
 )
 
 type State string
@@ -109,7 +110,6 @@ type Options struct {
 	ErrorRetryDelay   time.Duration
 	DirectoryLimit    int
 	MaxChannels       int
-	ClaimSweepTimeout time.Duration
 	RewardPruneGrace  time.Duration
 }
 
@@ -148,7 +148,7 @@ type Scheduler struct {
 	errorRetryDelay   time.Duration
 	directoryLimit    int
 	maxChannels       int
-	claimSweepTimeout time.Duration
+	mutationTimeout   time.Duration
 	rewardPruneGrace  time.Duration
 
 	mu                       sync.RWMutex
@@ -204,10 +204,9 @@ type notificationPayload struct {
 }
 
 type claimSweepResult struct {
-	Total    int
-	Claimed  int
-	Failed   int
-	TimedOut bool
+	Total   int
+	Claimed int
+	Failed  int
 }
 
 type pubsubStatusProvider interface {

@@ -3,9 +3,12 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"twitchdropsminergo/internal/config"
 	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/gql"
 	"twitchdropsminergo/internal/pubsub"
@@ -263,4 +266,29 @@ func TestHandleNotificationEventReloadsAndDeletesRewardNotification(t *testing.T
 	if deletedID != "notif-1" {
 		t.Fatalf("奖励通知未被删除: %q", deletedID)
 	}
+}
+
+func TestStalledNotificationDeletionKeepsReloadRequest(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		settings := config.DefaultSettings()
+		settings.ConnectionQuality = 2
+		scheduler := newTestScheduler(t, testSchedulerOptions{
+			settings: settings,
+			gqlClient: grantingGQLClient(func(ctx context.Context, _ gql.Operation) error {
+				return sleepContext(ctx, time.Hour)
+			}),
+		})
+
+		startedAt := time.Now()
+		err := scheduler.handleNotificationEvent(t.Context(), pubsub.Event{
+			Message: json.RawMessage(`{"type":"create-notification","data":{"notification":{"id":"notif-1","type":"user_drop_reward_reminder_notification"}}}`),
+		})
+		if elapsed := time.Since(startedAt); elapsed != time.Minute || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("删除请求卡住时应到时返回: elapsed=%s want=1m0s err=%v", elapsed, err)
+		}
+		if scheduler.State() != StateInventoryFetch {
+			t.Fatalf("删除失败不应影响已请求的刷新: %s", scheduler.State())
+		}
+	})
 }

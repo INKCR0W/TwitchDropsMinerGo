@@ -3,8 +3,10 @@ package scheduler
 import (
 	"context"
 	"sync"
+	"testing"
 	"time"
 
+	"twitchdropsminergo/internal/config"
 	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/gql"
 	"twitchdropsminergo/internal/inventory"
@@ -101,4 +103,58 @@ func (b *claimBackend) Do(_ context.Context, operation gql.Operation) (gql.Respo
 		}
 	}
 	return gql.Response{Data: map[string]any{"claimDropRewards": rewards}}, nil
+}
+
+// grantingGQLClient 先交给 request 处理，未返回错误的请求都视为领取成功
+func grantingGQLClient(request func(context.Context, gql.Operation) error) *fakeGQLClient {
+	return &fakeGQLClient{doFunc: func(ctx context.Context, operation gql.Operation) (gql.Response, error) {
+		if err := request(ctx, operation); err != nil {
+			return gql.Response{}, err
+		}
+		return gql.Response{Data: map[string]any{"claimDropRewards": map[string]any{"status": "ELIGIBLE_FOR_ALL"}}}, nil
+	}}
+}
+
+// runClaimSweep 批量认领三个掉宝，第一个请求由 firstClaim 处理，返回用时、领到的数量和日志
+func runClaimSweep(t *testing.T, ctx context.Context, quality int, firstClaim func(context.Context) error) (time.Duration, int, *logBuffer) {
+	t.Helper()
+	settings := config.DefaultSettings()
+	settings.ConnectionQuality = quality
+	logs := &logBuffer{}
+	requests := 0
+	scheduler := newTestScheduler(t, testSchedulerOptions{
+		logger:   logs.logger(),
+		settings: settings,
+		now:      time.Now,
+		gqlClient: grantingGQLClient(func(ctx context.Context, _ gql.Operation) error {
+			requests++
+			if requests == 1 {
+				return firstClaim(ctx)
+			}
+			return nil
+		}),
+	})
+
+	startedAt := time.Now()
+	var campaigns []*domain.DropsCampaign
+	for _, id := range []string{"campaign-1", "campaign-2", "campaign-3"} {
+		drop := domain.TimedDropSpec{RequiredMinutes: 30, RealCurrentMinutes: 30, ClaimID: id}
+		campaigns = append(campaigns, mustCampaign(t, campaignSpecWithDrop(id, domain.Game{ID: 1, Name: "Rust"}, startedAt.Add(-time.Hour), startedAt.Add(time.Hour), nil, drop)))
+	}
+	scheduler.snapshot = snapshotFromCampaigns(campaigns...)
+	scheduler.state = StateGamesUpdate
+
+	if err := scheduler.handleGamesUpdate(ctx); err != nil {
+		t.Fatalf("handleGamesUpdate 返回错误: %v", err)
+	}
+	if scheduler.State() != StateChannelsCleanup {
+		t.Fatalf("认领结束后应进入 CHANNELS_CLEANUP: %s", scheduler.State())
+	}
+	claimed := 0
+	for _, drop := range scheduler.snapshot.Drops {
+		if drop.IsClaimed {
+			claimed++
+		}
+	}
+	return time.Since(startedAt), claimed, logs
 }

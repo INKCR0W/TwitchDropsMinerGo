@@ -53,10 +53,7 @@ func (s *Scheduler) refreshWhenChannelExhausted(now time.Time, channel domain.Ch
 }
 
 func (s *Scheduler) syncProgressFromGQL(ctx context.Context, now time.Time, channel domain.Channel) bool {
-	// 查询占用心跳循环，超过一个心跳间隔就放弃
-	queryCtx, cancel := context.WithTimeout(ctx, s.watchInterval)
-	defer cancel()
-	dropID, currentMinutes, ok, err := s.fetchCurrentDrop(queryCtx, channel.ID)
+	dropID, currentMinutes, ok, err := s.fetchCurrentDrop(ctx, channel.ID)
 	if err != nil {
 		s.logger.Warn("查询 CurrentDrop 失败，回退到本地估算", "channel_id", channel.ID, "error", err)
 		return false
@@ -83,6 +80,9 @@ func (s *Scheduler) fetchCurrentDrop(ctx context.Context, channelID int64) (stri
 		return "", 0, false, fmt.Errorf("构造 CurrentDrop 请求失败: %w", err)
 	}
 
+	// 查询会占用心跳循环或 PubSub 事件处理，超过一个心跳间隔就放弃
+	ctx, cancel := context.WithTimeout(ctx, s.watchInterval)
+	defer cancel()
 	response, err := s.gqlClient.Do(ctx, operation)
 	if err != nil {
 		return "", 0, false, err

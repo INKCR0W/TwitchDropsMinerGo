@@ -67,17 +67,14 @@ func (s *Scheduler) syncRewardProgressToRefresher() {
 func (s *Scheduler) handleGamesUpdate(ctx context.Context) error {
 	now := s.nowUTC()
 	ready := s.readyDrops(now)
-	s.logger.Info("开始处理游戏筛选阶段", "ready_drop_count", len(ready), "claim_timeout", s.claimSweepTimeout.String())
+	s.logger.Info("开始处理游戏筛选阶段", "ready_drop_count", len(ready), "claim_timeout", s.mutationTimeout.String())
 
-	claimCtx, cancel := context.WithTimeout(ctx, s.claimSweepTimeout)
-	claimResult := s.claimReadyDrops(claimCtx, ready)
-	cancel()
+	claimResult := s.claimReadyDrops(ctx, ready)
 	s.logger.Info(
 		"待认领掉宝处理完成",
 		"ready_drop_count", claimResult.Total,
 		"claimed_count", claimResult.Claimed,
 		"failed_count", claimResult.Failed,
-		"timed_out", claimResult.TimedOut,
 	)
 
 	previousWantedGames := s.WantedGames()

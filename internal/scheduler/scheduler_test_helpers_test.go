@@ -28,7 +28,6 @@ type testSchedulerOptions struct {
 	progressDelay     time.Duration
 	maintenanceReload time.Duration
 	errorRetryDelay   time.Duration
-	claimSweepTimeout time.Duration
 	rewardPruneGrace  time.Duration
 }
 
@@ -85,7 +84,6 @@ func newTestScheduler(t *testing.T, options testSchedulerOptions) *Scheduler {
 		ProgressDelay:     options.progressDelay,
 		MaintenanceReload: options.maintenanceReload,
 		ErrorRetryDelay:   options.errorRetryDelay,
-		ClaimSweepTimeout: options.claimSweepTimeout,
 		RewardPruneGrace:  options.rewardPruneGrace,
 	})
 	if err != nil {

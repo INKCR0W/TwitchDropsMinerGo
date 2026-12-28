@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -14,20 +13,12 @@ import (
 func (s *Scheduler) claimReadyDrops(ctx context.Context, drops []*domain.TimedDrop) claimSweepResult {
 	result := claimSweepResult{Total: len(drops)}
 	for _, drop := range drops {
-		if err := ctx.Err(); err != nil {
-			result.TimedOut = true
-			return result
-		}
-
 		claimed, err := s.claimDrop(ctx, drop)
 		if err != nil {
-			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-				result.TimedOut = true
+			if ctx.Err() != nil {
 				return result
 			}
-			result.Failed++
 			s.logger.Warn("认领掉宝失败", "campaign_id", drop.Campaign.ID, "drop_id", drop.ID, "error", err)
-			continue
 		}
 		if claimed {
 			result.Claimed++
@@ -41,6 +32,9 @@ func (s *Scheduler) claimReadyDrops(ctx context.Context, drops []*domain.TimedDr
 
 // claimDrop 接收快照副本中的掉宝，结果按 ID 写回当前快照
 func (s *Scheduler) claimDrop(ctx context.Context, drop *domain.TimedDrop) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, s.mutationTimeout)
+	defer cancel()
+
 	outcome, err := s.requestDropClaim(ctx, drop.ClaimID)
 	if err != nil {
 		return false, err
@@ -101,20 +95,8 @@ func (s *Scheduler) processDropClaim(ctx context.Context, message dropEventMessa
 
 	watchingChannel := s.currentWatchingChannel()
 	if watchingChannel != nil {
-		if err := s.sleep(ctx, 4*time.Second); err != nil {
+		if err := s.awaitDropSwitch(ctx, watchingChannel.ID, dropID); err != nil {
 			return err
-		}
-		for attempt := 0; attempt < 8; attempt++ {
-			currentDropID, _, ok, err := s.fetchCurrentDrop(ctx, watchingChannel.ID)
-			if err != nil {
-				return fmt.Errorf("轮询 CurrentDrop 失败: %w", err)
-			}
-			if !ok || currentDropID != dropID {
-				break
-			}
-			if err := s.sleep(ctx, 2*time.Second); err != nil {
-				return err
-			}
 		}
 	}
 
@@ -124,6 +106,30 @@ func (s *Scheduler) processDropClaim(ctx context.Context, message dropEventMessa
 	}
 
 	s.ChangeState(StateInventoryFetch)
+	return nil
+}
+
+// awaitDropSwitch 等待 Twitch 切换到下一个掉宝，查询失败就不再等待，只有 ctx 结束时返回错误
+func (s *Scheduler) awaitDropSwitch(ctx context.Context, channelID int64, claimedDropID string) error {
+	if err := s.sleep(ctx, 4*time.Second); err != nil {
+		return err
+	}
+	for range 8 {
+		currentDropID, _, ok, err := s.fetchCurrentDrop(ctx, channelID)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			s.logger.Warn("查询 CurrentDrop 失败，不再等待掉宝切换", "channel_id", channelID, "drop_id", claimedDropID, "error", err)
+			return nil
+		}
+		if !ok || currentDropID != claimedDropID {
+			return nil
+		}
+		if err := s.sleep(ctx, 2*time.Second); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -137,6 +143,8 @@ func (s *Scheduler) deleteNotification(ctx context.Context, notificationID strin
 		return fmt.Errorf("构造 NotificationsDelete 请求失败: %w", err)
 	}
 
+	ctx, cancel := context.WithTimeout(ctx, s.mutationTimeout)
+	defer cancel()
 	if _, err := s.gqlClient.Do(ctx, operation); err != nil {
 		return err
 	}

@@ -75,11 +75,6 @@ func New(options Options) (*Scheduler, error) {
 		maxChannels = pubsub.MaxChannels
 	}
 
-	claimSweepTimeout := options.ClaimSweepTimeout
-	if claimSweepTimeout <= 0 {
-		claimSweepTimeout = DefaultClaimSweepTimeout
-	}
-
 	rewardPruneGrace := options.RewardPruneGrace
 	if rewardPruneGrace <= 0 {
 		rewardPruneGrace = DefaultRewardPruneGrace
@@ -108,7 +103,7 @@ func New(options Options) (*Scheduler, error) {
 		errorRetryDelay:   errorRetryDelay,
 		directoryLimit:    directoryLimit,
 		maxChannels:       maxChannels,
-		claimSweepTimeout: claimSweepTimeout,
+		mutationTimeout:   baseMutationTimeout * time.Duration(max(settings.ConnectionQuality, 1)),
 		rewardPruneGrace:  rewardPruneGrace,
 		state:             StateIdle,
 		channels:          make(map[int64]domain.Channel),
