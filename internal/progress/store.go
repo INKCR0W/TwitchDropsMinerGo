@@ -5,7 +5,6 @@
 package progress
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"sort"
@@ -27,9 +26,10 @@ type Entry struct {
 }
 
 type FileStore struct {
-	mu   sync.Mutex
-	path string
-	data persisted
+	mu         sync.Mutex
+	path       string
+	data       persisted
+	quarantine *storage.Quarantine
 }
 
 type persisted struct {
@@ -43,20 +43,19 @@ func NewFileStore(path string) (*FileStore, error) {
 		return nil, fmt.Errorf("观看进度文件路径不能为空")
 	}
 
-	data, err := storage.LoadJSONFile(path, defaultPersisted())
+	data, quarantine, err := storage.LoadOrQuarantine(path, defaultPersisted())
 	if err != nil {
-		if !errors.Is(err, storage.ErrCorrupt) {
-			return nil, fmt.Errorf("加载观看进度失败: %w", err)
-		}
-		if _, quarantineErr := storage.QuarantineCorrupt(path); quarantineErr != nil {
-			return nil, fmt.Errorf("隔离损坏的观看进度文件失败: %w", quarantineErr)
-		}
-		data = defaultPersisted()
+		return nil, fmt.Errorf("加载观看进度失败: %w", err)
 	}
 	if data.Entries == nil {
 		data.Entries = make(map[string]Entry)
 	}
-	return &FileStore{path: path, data: data}, nil
+	return &FileStore{path: path, data: data, quarantine: quarantine}, nil
+}
+
+// Quarantine 返回打开时隔离的损坏文件，nil 表示数据正常加载
+func (s *FileStore) Quarantine() *storage.Quarantine {
+	return s.quarantine
 }
 
 func (s *FileStore) Snapshot() []Entry {

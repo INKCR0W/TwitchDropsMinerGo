@@ -129,7 +129,7 @@ func TestNoninteractiveStartupValidatesBeforeOpeningAccountProgress(t *testing.T
 			if err := f.state.Validate(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			stores, err := initializeAccountProgress(context.Background(), f.layout, f.state)
+			stores, err := initializeAccountProgress(context.Background(), f.layout, f.state, slog.New(slog.DiscardHandler))
 			if err != nil {
 				t.Fatalf("非交互启动无法初始化账号存储: %v", err)
 			}
@@ -236,7 +236,7 @@ func TestAccountProgressStartupAuthenticationFailureDoesNotCreateAccountFiles(t 
 			if err := f.state.Validate(ctx); err == nil {
 				t.Fatal("认证应失败")
 			}
-			if _, err := initializeAccountProgress(ctx, f.layout, f.state); err == nil {
+			if _, err := initializeAccountProgress(ctx, f.layout, f.state, slog.New(slog.DiscardHandler)); err == nil {
 				t.Fatal("认证失败应阻止初始化账号存储")
 			}
 			entries, err := os.ReadDir(f.layout.StateDir)

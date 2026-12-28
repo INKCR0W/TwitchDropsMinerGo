@@ -1,9 +1,7 @@
 package rewards
 
 import (
-	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -31,9 +29,10 @@ type Store interface {
 }
 
 type FileStore struct {
-	mu   sync.Mutex
-	path string
-	data persistedProgress
+	mu         sync.Mutex
+	path       string
+	data       persistedProgress
+	quarantine *storage.Quarantine
 }
 
 type persistedProgress struct {
@@ -42,26 +41,21 @@ type persistedProgress struct {
 }
 
 func NewFileStore(path string) (*FileStore, error) {
-	return newFileStore(path, storage.LoadJSONFile[persistedProgress])
-}
-
-func newFileStore(path string, load func(string, persistedProgress) (persistedProgress, error)) (*FileStore, error) {
-	store := &FileStore{path: strings.TrimSpace(path)}
-	if store.path == "" {
+	path = strings.TrimSpace(path)
+	if path == "" {
 		return nil, fmt.Errorf("reward 进度文件路径不能为空")
 	}
-	data, err := load(store.path, defaultPersistedProgress())
+
+	data, quarantine, err := storage.LoadOrQuarantine(path, defaultPersistedProgress())
 	if err != nil {
-		if !errors.Is(err, storage.ErrCorrupt) {
-			return nil, fmt.Errorf("加载 reward 进度失败: %w", err)
-		}
-		if !backupCorruptProgressFile(store.path) && !backupCorruptProgressFile(store.path+".bak") {
-			return nil, fmt.Errorf("加载 reward 进度失败: %w", err)
-		}
-		data = defaultPersistedProgress()
+		return nil, fmt.Errorf("加载 reward 进度失败: %w", err)
 	}
-	store.data = normalizePersistedProgress(data)
-	return store, nil
+	return &FileStore{path: path, data: normalizePersistedProgress(data), quarantine: quarantine}, nil
+}
+
+// Quarantine 返回打开时隔离的损坏文件，nil 表示数据正常加载
+func (s *FileStore) Quarantine() *storage.Quarantine {
+	return s.quarantine
 }
 
 func (s *FileStore) Snapshot() map[string]Progress {
@@ -220,17 +214,4 @@ func cloneProgressMap(progress map[string]Progress) map[string]Progress {
 		cloned[key] = value
 	}
 	return cloned
-}
-
-func backupCorruptProgressFile(path string) bool {
-	if strings.TrimSpace(path) == "" {
-		return false
-	}
-	if _, err := os.ReadFile(path); err != nil {
-		return false
-	}
-
-	backupPath := path + ".bad"
-	_ = os.Remove(backupPath)
-	return os.Rename(path, backupPath) == nil
 }

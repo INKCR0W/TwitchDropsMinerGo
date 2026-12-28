@@ -2,7 +2,6 @@ package rewards
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,30 +17,17 @@ func TestNewFileStorePreservesFilesOnReadError(t *testing.T) {
 
 			path := filepath.Join(t.TempDir(), "reward-progress.json")
 			source := path + suffix
-			content := []byte(`{"schema_version":1,"progress":{"campaign":{"campaign_id":"campaign","drop_id":"drop","minutes_watched":5}}}`)
-			if err := os.WriteFile(source, content, 0o600); err != nil {
+			if err := os.Mkdir(source, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			readErr := errors.New("transient read failure")
-			store, err := newFileStore(path, func(string, persistedProgress) (persistedProgress, error) {
-				return persistedProgress{}, fmt.Errorf("读取 JSON 文件失败: %w", readErr)
-			})
-			if store != nil || !errors.Is(err, readErr) {
+			store, err := NewFileStore(path)
+			var readErr *os.PathError
+			if store != nil || !errors.As(err, &readErr) || readErr.Path != source {
 				t.Errorf("应返回原始读取错误且不创建存储: store=%v, err=%v", store, err)
 			}
-			got, err := os.ReadFile(source)
-			if err != nil || string(got) != string(content) {
-				t.Errorf("读取失败不应移动或改变有效进度: data=%q, err=%v", got, err)
-			}
-			for _, candidate := range []string{path + ".bad", path + ".bak.bad"} {
-				if _, err := os.Stat(candidate); !errors.Is(err, os.ErrNotExist) {
-					t.Errorf("非损坏错误不应备份为 .bad: %s, err=%v", candidate, err)
-				}
-			}
-			if suffix == ".bak" {
-				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-					t.Errorf("读取失败不应创建主文件: %v", err)
-				}
+			entries, err := os.ReadDir(filepath.Dir(path))
+			if err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(source) {
+				t.Errorf("读取失败不应移动或创建文件: entries=%v, err=%v", entries, err)
 			}
 		})
 	}
@@ -240,8 +226,8 @@ func TestNewFileStoreFallsBackToEmptyProgressWhenFileIsCorrupt(t *testing.T) {
 	if snapshot := store.Snapshot(); len(snapshot) != 0 {
 		t.Fatalf("损坏文件降级后应为空进度: %#v", snapshot)
 	}
-	if _, err := os.Stat(path + ".bad"); err != nil {
-		t.Fatalf("损坏文件应备份为 .bad: %v", err)
+	if _, err := os.Stat(path + ".corrupt"); err != nil {
+		t.Fatalf("损坏文件应保留为 .corrupt: %v", err)
 	}
 }
 
@@ -260,7 +246,7 @@ func TestNewFileStoreFallsBackToEmptyProgressWhenFileIsEmpty(t *testing.T) {
 	if snapshot := store.Snapshot(); len(snapshot) != 0 {
 		t.Fatalf("空文件降级后应为空进度: %#v", snapshot)
 	}
-	if _, err := os.Stat(path + ".bad"); err != nil {
-		t.Fatalf("空文件应备份为 .bad: %v", err)
+	if _, err := os.Stat(path + ".corrupt"); err != nil {
+		t.Fatalf("空文件应保留为 .corrupt: %v", err)
 	}
 }

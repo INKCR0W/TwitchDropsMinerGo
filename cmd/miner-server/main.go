@@ -175,7 +175,7 @@ func run(args []string) int {
 	if err := waitForAuthentication(ctx, authState.Validate, application, logger); err != nil {
 		return failStartup(ctx, application, logger, "启动认证失败", err)
 	}
-	accountProgress, err := initializeAccountProgress(ctx, layout, authState)
+	accountProgress, err := initializeAccountProgress(ctx, layout, authState, logger)
 	if err != nil {
 		return failStartup(ctx, application, logger, "初始化账号进度存储失败", err)
 	}
@@ -234,7 +234,6 @@ func run(args []string) int {
 		"settings_file", layout.SettingsFile,
 		"state_file", layout.StateFile,
 		"cookies_file", layout.CookiesFile,
-		"rewards_file", layout.RewardsFile,
 		"log_file", layout.LogFile,
 		"state_observer", "enabled",
 	)

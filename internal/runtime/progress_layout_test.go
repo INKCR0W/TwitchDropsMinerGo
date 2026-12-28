@@ -78,7 +78,10 @@ func TestAccountProgressLeavesUnownedLegacyFilesUntouched(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy := ProgressFiles{RewardsFile: layout.RewardsFile, ProgressFile: layout.ProgressFile}
+	legacy := ProgressFiles{
+		RewardsFile:  filepath.Join(layout.StateDir, "rewards.json"),
+		ProgressFile: filepath.Join(layout.StateDir, "progress.json"),
+	}
 	watch, reward := openProgressFiles(t, legacy)
 	now := time.Now().UTC()
 	if err := watch.Record("old", "old-drop", 20, now.Add(time.Hour), now); err != nil {
@@ -151,7 +154,8 @@ func TestAccountProgressSaveFailureDoesNotFallBackToSharedFiles(t *testing.T) {
 			t.Fatal("失败保存不应提交内存奖励记录")
 		}
 	}
-	for _, path := range []string{layout.ProgressFile, layout.RewardsFile} {
+	for _, name := range []string{"progress.json", "rewards.json"} {
+		path := filepath.Join(layout.StateDir, name)
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("保存失败不应回退共享路径: path=%s err=%v", path, err)
 		}

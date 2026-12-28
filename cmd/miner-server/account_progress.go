@@ -12,6 +12,7 @@ import (
 	"twitchdropsminergo/internal/rewards"
 	"twitchdropsminergo/internal/runtime"
 	"twitchdropsminergo/internal/scheduler"
+	"twitchdropsminergo/internal/storage"
 )
 
 type accountProgressStores struct {
@@ -44,7 +45,7 @@ func waitForAuthentication(ctx context.Context, validate func(context.Context) e
 	}
 }
 
-func initializeAccountProgress(ctx context.Context, layout runtime.Layout, state *portableAuthState) (accountProgressStores, error) {
+func initializeAccountProgress(ctx context.Context, layout runtime.Layout, state *portableAuthState, logger *slog.Logger) (accountProgressStores, error) {
 	userID, err := state.BindUser(ctx)
 	if err != nil {
 		return accountProgressStores{}, err
@@ -57,9 +58,24 @@ func initializeAccountProgress(ctx context.Context, layout runtime.Layout, state
 	if err != nil {
 		return accountProgressStores{}, err
 	}
+	warnQuarantined(logger, reward.Quarantine())
 	watch, err := progress.NewFileStore(files.ProgressFile)
 	if err != nil {
 		return accountProgressStores{}, err
 	}
+	warnQuarantined(logger, watch.Quarantine())
+
+	logger.Info("账号进度存储已就绪", "rewards_file", files.RewardsFile, "progress_file", files.ProgressFile)
 	return accountProgressStores{rewards: reward, watch: watch}, nil
+}
+
+func warnQuarantined(logger *slog.Logger, quarantine *storage.Quarantine) {
+	if quarantine == nil {
+		return
+	}
+	logger.Warn("进度文件已损坏，已隔离并从空进度开始",
+		"path", quarantine.Path,
+		"quarantined", quarantine.Moved,
+		"error", quarantine.Cause,
+	)
 }
