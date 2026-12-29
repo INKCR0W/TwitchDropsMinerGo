@@ -33,6 +33,7 @@ func (s *Scheduler) handleInventoryFetch(ctx context.Context) (State, error) {
 
 	s.mu.Lock()
 	s.mergeRewardProgressLocked(snapshot, s.nowUTC())
+	s.keepClaimsLocked(snapshot)
 	s.snapshot = snapshot
 	s.pruneUnclaimedOutcomesLocked()
 	s.inventoryInitialized = true

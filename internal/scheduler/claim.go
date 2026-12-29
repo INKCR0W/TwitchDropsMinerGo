@@ -89,22 +89,23 @@ func (s *Scheduler) processDropClaim(ctx context.Context, message dropEventMessa
 
 	if drop.ClaimID != "" {
 		if _, err := s.claimDrop(ctx, drop); err != nil {
+			// 刷新时会再领一次。立即刷新多半还在故障期间，再失败就要等下次定时刷新
+			s.requestStepAfter(StateInventoryFetch, s.errorRetryDelay)
 			return fmt.Errorf("认领 websocket 掉宝失败: %w", err)
 		}
 	}
 
-	watchingChannel := s.currentWatchingChannel()
-	if watchingChannel != nil {
-		if err := s.awaitDropSwitch(ctx, watchingChannel.ID, dropID); err != nil {
+	if watching := s.currentWatchingChannel(); watching != nil {
+		if err := s.awaitDropSwitch(ctx, watching.ID, dropID); err != nil {
 			return err
 		}
 	}
 
-	if s.campaignCanEarn(drop.Campaign.ID, watchingChannel) {
+	// 等待期间可能已经停看或换台
+	if watching := s.currentWatchingChannel(); watching != nil && s.campaignCanEarn(drop.Campaign.ID, watching) {
 		s.restartWatching()
 		return nil
 	}
-
 	s.requestStep(StateInventoryFetch)
 	return nil
 }
@@ -177,7 +178,7 @@ func (s *Scheduler) updateDropClaim(dropID string, claimID string) (*domain.Time
 		return nil, nil
 	}
 	if claimID != "" {
-		drop.UpdateClaim(claimID)
+		drop.MarkClaimable(claimID)
 	}
 
 	campaign, err := cloneCampaign(drop.Campaign)

@@ -267,7 +267,7 @@ func TestTimedDropMutationHelpers(t *testing.T) {
 		t.Fatalf("补分钟未生效: %d", drop.ExtraCurrentMinutes)
 	}
 
-	drop.UpdateClaim(drop.GenerateClaimID(42))
+	drop.MarkClaimable(drop.GenerateClaimID(42))
 	if drop.ClaimID != "42#campaign-mutate#drop-mutate" {
 		t.Fatalf("claim id 生成不匹配: %q", drop.ClaimID)
 	}
@@ -276,5 +276,23 @@ func TestTimedDropMutationHelpers(t *testing.T) {
 	}
 	if !drop.IsClaimed || drop.RealCurrentMinutes != drop.RequiredMinutes || drop.ExtraCurrentMinutes != 0 {
 		t.Fatalf("标记领取后状态不匹配: %#v", drop)
+	}
+}
+
+func TestMarkClaimableFillsOnlyItsOwnMinutes(t *testing.T) {
+	t.Parallel()
+	startsAt, endsAt := testTime().Add(-time.Hour), testTime().Add(time.Hour)
+	campaign := mustCampaign(t, CampaignSpec{ID: "campaign", Drops: []TimedDropSpec{
+		{ID: "claimable", StartsAt: startsAt, EndsAt: endsAt, RequiredMinutes: 30, RealCurrentMinutes: 25, ExtraCurrentMinutes: 2},
+		{ID: "other", StartsAt: startsAt, EndsAt: endsAt, RequiredMinutes: 60, RealCurrentMinutes: 25, ExtraCurrentMinutes: 2},
+	}})
+
+	drop, other := campaign.Drop("claimable"), campaign.Drop("other")
+	drop.MarkClaimable(" instance ")
+	if drop.ClaimID != "instance" || drop.CurrentMinutes() != 30 || drop.IsClaimed {
+		t.Fatalf("写入认领 ID 后应看满但未领取: %#v", drop)
+	}
+	if other.CurrentMinutes() != 27 {
+		t.Fatalf("同时间窗的其他掉宝不应变化: %d", other.CurrentMinutes())
 	}
 }

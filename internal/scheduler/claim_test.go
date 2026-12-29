@@ -171,6 +171,9 @@ func TestPushedDropClaimReturnsRequestError(t *testing.T) {
 			t.Fatalf("应返回请求错误，实际为 %v", err)
 		}
 		assertClaimState(t, scheduler, backend, 1, false)
+		// 刷新时会再领一次
+		advanceClock(DefaultErrorRetryDelay)
+		assertClaimState(t, scheduler, backend, 2, false)
 	})
 }
 
@@ -249,12 +252,12 @@ func TestCanceledContextStopsClaimSweep(t *testing.T) {
 func TestPushedDropClaimReturnsWhenRequestStalls(t *testing.T) {
 	t.Parallel()
 	for stalledOperation, test := range map[string]struct {
-		wantElapsed time.Duration
-		wantErr     error
-		wantRequest State
+		wantElapsed   time.Duration
+		wantErr       error
+		wantRefreshIn time.Duration
 	}{
-		"DropsPage_ClaimDropRewards": {30 * time.Second, context.DeadlineExceeded, noStep},
-		"DropCurrentSessionContext":  {4*time.Second + DefaultWatchInterval, nil, StateInventoryFetch},
+		"DropsPage_ClaimDropRewards": {30 * time.Second, context.DeadlineExceeded, DefaultErrorRetryDelay},
+		"DropCurrentSessionContext":  {4*time.Second + DefaultWatchInterval, nil, 0},
 	} {
 		t.Run(stalledOperation, func(t *testing.T) {
 			t.Parallel()
@@ -277,8 +280,8 @@ func TestPushedDropClaimReturnsWhenRequestStalls(t *testing.T) {
 				if elapsed := time.Since(startedAt); elapsed != test.wantElapsed || !errors.Is(err, test.wantErr) {
 					t.Fatalf("请求卡住时应到时返回: elapsed=%s want=%s err=%v", elapsed, test.wantElapsed, err)
 				}
-				if requested := requestedStep(scheduler); requested != test.wantRequest {
-					t.Fatalf("请求的步骤不匹配: got=%q want=%q", requested, test.wantRequest)
+				if refreshIn := time.Until(scheduler.pending[StateInventoryFetch]); refreshIn != test.wantRefreshIn {
+					t.Fatalf("刷新的时刻不匹配: got=%s want=%s", refreshIn, test.wantRefreshIn)
 				}
 			})
 		})

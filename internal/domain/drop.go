@@ -63,13 +63,6 @@ func (d *BaseDrop) RewardsText(delimiter string) string {
 	return strings.Join(names, delimiter)
 }
 
-func (d *BaseDrop) UpdateClaim(claimID string) {
-	if d == nil {
-		return
-	}
-	d.ClaimID = strings.TrimSpace(claimID)
-}
-
 func (d *BaseDrop) GenerateClaimID(userID int64) string {
 	if d == nil || userID <= 0 || d.Campaign == nil || d.ID == "" {
 		return ""

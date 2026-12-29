@@ -162,11 +162,16 @@ func (s *Scheduler) enterStep(step State) {
 	}
 }
 
-// requestStep 请求主循环执行某一步，可在任意协程调用。已在待办表里的不动，退避不会因此提前结束
+// requestStep 请求主循环执行某一步，可在任意协程调用
 func (s *Scheduler) requestStep(step State) {
+	s.requestStepAfter(step, 0)
+}
+
+// requestStepAfter 请求主循环在 delay 之后执行某一步。已在待办表里的不动，退避不会因此提前结束
+func (s *Scheduler) requestStepAfter(step State, delay time.Duration) {
 	s.mu.Lock()
 	if _, pending := s.pending[step]; !pending {
-		s.pending[step] = time.Now()
+		s.pending[step] = time.Now().Add(delay)
 	}
 	s.mu.Unlock()
 

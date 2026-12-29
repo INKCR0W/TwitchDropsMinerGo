@@ -6,6 +6,7 @@ import (
 	"maps"
 
 	"twitchdropsminergo/internal/domain"
+	"twitchdropsminergo/internal/inventory"
 )
 
 type claimVerdict int
@@ -50,6 +51,21 @@ func (s *Scheduler) recordClaimOutcome(drop *domain.TimedDrop, outcome claimOutc
 	previous, recorded := s.unclaimedOutcomes[drop.ID]
 	s.unclaimedOutcomes[drop.ID] = outcome
 	return recorded && previous == outcome
+}
+
+// keepClaimsLocked 用已知的认领 ID 和领取结果补上新快照缺的，库存数据可能取自认领事件之前。
+// 新快照显示已领取或带认领 ID 时以它为准；旧快照没有认领 ID 时不沿用，库存按奖励推断的已领取可能不准
+func (s *Scheduler) keepClaimsLocked(snapshot inventory.Snapshot) {
+	for dropID, previous := range s.snapshot.Drops {
+		drop := snapshot.Drops[dropID]
+		if drop == nil || drop.IsClaimed || drop.ClaimID != "" || previous.ClaimID == "" {
+			continue
+		}
+		drop.MarkClaimable(previous.ClaimID)
+		if previous.IsClaimed {
+			drop.MarkClaimed()
+		}
+	}
 }
 
 func (s *Scheduler) logClaimOutcome(ctx context.Context, drop *domain.TimedDrop, outcome claimOutcome, repeated bool) {

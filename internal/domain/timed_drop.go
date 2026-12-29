@@ -2,6 +2,7 @@ package domain
 
 import (
 	"math"
+	"strings"
 	"time"
 )
 
@@ -148,6 +149,19 @@ func (d *TimedDrop) observeMinutes(minutes int) bool {
 	}
 	d.ExtraCurrentMinutes = 0
 	return true
+}
+
+// MarkClaimable 写入认领 ID。看满后才会有认领 ID，因此同时补满这个掉宝自己的分钟；
+// 与原来不同的认领 ID 说明还没有领取，之前记录的已领取作废
+func (d *TimedDrop) MarkClaimable(claimID string) {
+	if d == nil {
+		return
+	}
+	claimID = strings.TrimSpace(claimID)
+	d.IsClaimed = d.IsClaimed && d.ClaimID == claimID
+	d.ClaimID = claimID
+	d.RealCurrentMinutes = d.RequiredMinutes
+	d.ExtraCurrentMinutes = 0
 }
 
 func (d *TimedDrop) MarkClaimed() bool {
