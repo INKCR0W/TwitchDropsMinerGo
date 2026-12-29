@@ -5,9 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"sort"
-	"sync"
-	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"twitchdropsminergo/internal/auth"
@@ -18,10 +17,7 @@ func TestRefresherRefreshFetchesCampaignDetailsInConcurrentChunks(t *testing.T) 
 	t.Parallel()
 
 	now := testNow()
-	var maxConcurrent atomic.Int32
-	var activeBatches atomic.Int32
-	release := make(chan struct{})
-	var releaseOnce sync.Once
+	const batchDuration = time.Second
 
 	client := &fakeGQLClient{
 		doFunc: func(_ context.Context, operation gql.Operation) (gql.Response, error) {
@@ -63,26 +59,7 @@ func TestRefresherRefreshFetchesCampaignDetailsInConcurrentChunks(t *testing.T) 
 			}
 		},
 		doBatchFunc: func(_ context.Context, operations []gql.Operation) ([]gql.Response, error) {
-			current := activeBatches.Add(1)
-			for {
-				maxSeen := maxConcurrent.Load()
-				if current <= maxSeen || maxConcurrent.CompareAndSwap(maxSeen, current) {
-					break
-				}
-			}
-			if current >= 2 {
-				releaseOnce.Do(func() {
-					close(release)
-				})
-			}
-
-			select {
-			case <-release:
-			case <-time.After(200 * time.Millisecond):
-			}
-			time.Sleep(20 * time.Millisecond)
-
-			activeBatches.Add(-1)
+			time.Sleep(batchDuration)
 
 			responses := make([]gql.Response, 0, len(operations))
 			for _, operation := range operations {
@@ -132,7 +109,13 @@ func TestRefresherRefreshFetchesCampaignDetailsInConcurrentChunks(t *testing.T) 
 		t.Fatalf("NewRefresher 返回错误: %v", err)
 	}
 
-	snapshot, err := refresher.Refresh(context.Background(), RefreshOptions{})
+	var snapshot Snapshot
+	var elapsed time.Duration
+	synctest.Test(t, func(t *testing.T) {
+		startedAt := time.Now()
+		snapshot, err = refresher.Refresh(t.Context(), RefreshOptions{})
+		elapsed = time.Since(startedAt)
+	})
 	if err != nil {
 		t.Fatalf("Refresh 返回错误: %v", err)
 	}
@@ -146,7 +129,7 @@ func TestRefresherRefreshFetchesCampaignDetailsInConcurrentChunks(t *testing.T) 
 	if !slices.Equal(batchSizes, []int{5, 20}) {
 		t.Fatalf("CampaignDetails 分块大小不匹配: %#v", batchSizes)
 	}
-	if maxConcurrent.Load() < 2 {
-		t.Fatalf("CampaignDetails 应并发抓取至少两个分块，maxConcurrent=%d", maxConcurrent.Load())
+	if elapsed != batchDuration {
+		t.Fatalf("CampaignDetails 的分块应并发抓取，每块 %s，实际共用 %s", batchDuration, elapsed)
 	}
 }
