@@ -45,9 +45,11 @@ type InventoryRefresher interface {
 }
 
 type WatchTracker interface {
-	AddChannel(domain.Channel)
+	AddChannel(channel domain.Channel, startedAt time.Time)
+	SetACLChannels([]domain.Channel)
 	RemoveChannel(int64)
 	Channel(int64) (domain.Channel, bool)
+	Channels() []domain.Channel
 	SyncChannels(context.Context, ...int64) error
 	SendWatch(context.Context, int64) (bool, error)
 	ProcessStreamState(context.Context, int64, json.RawMessage) error
@@ -64,6 +66,7 @@ type PubSubManager interface {
 
 type GQLClient interface {
 	Do(context.Context, gql.Operation) (gql.Response, error)
+	DoBatch(context.Context, []gql.Operation) ([]gql.BatchResult, error)
 }
 
 type AuthState interface {
@@ -120,7 +123,6 @@ type StatusSnapshot struct {
 	WantedGames            []domain.Game
 	WatchingChannelID      int64
 	SelectedChannelID      int64
-	FullCleanup            bool
 	LastProgressAt         time.Time
 	LastError              string
 	ErrorSince             time.Time
@@ -163,8 +165,6 @@ type Scheduler struct {
 	snapshot                 inventory.Snapshot
 	inventoryInitialized     bool
 	wantedGames              []domain.Game
-	channels                 map[int64]domain.Channel
-	fullCleanup              bool
 	selectedChannelID        int64
 	watchingChannelID        int64
 	lastProgressAt           time.Time

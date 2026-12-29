@@ -65,15 +65,8 @@ func (s *Scheduler) onChannelChange(_, after domain.Channel) {
 		return
 	}
 
-	s.mu.Lock()
-	if _, exists := s.channels[after.ID]; exists {
-		s.channels[after.ID] = cloneChannel(after)
-	}
-	watching := s.watchingChannelID == after.ID
-	s.mu.Unlock()
-
 	// 主循环可能正按变化前的状态准备停看，所以正在看的频道一有变化就重新选
-	if watching || (s.canWatch(after) && s.shouldSwitch(after)) {
+	if s.WatchingChannelID() == after.ID || (s.canWatch(after) && s.shouldSwitch(after)) {
 		s.requestStep(StateChannelSwitch)
 	}
 }

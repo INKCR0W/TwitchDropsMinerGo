@@ -8,20 +8,6 @@ import (
 	"twitchdropsminergo/internal/inventory"
 )
 
-func cloneChannel(channel domain.Channel) domain.Channel {
-	cloned := channel
-	if channel.Stream != nil {
-		stream := *channel.Stream
-		if channel.Stream.Game != nil {
-			game := *channel.Stream.Game
-			stream.Game = &game
-		}
-		stream.OfferedCampaignIDs = slices.Clone(channel.Stream.OfferedCampaignIDs)
-		cloned.Stream = &stream
-	}
-	return cloned
-}
-
 func cloneInventorySnapshot(snapshot inventory.Snapshot) (inventory.Snapshot, error) {
 	cloned := inventory.Snapshot{
 		Inventory:           make([]*domain.DropsCampaign, 0, len(snapshot.Inventory)),

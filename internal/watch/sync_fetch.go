@@ -18,7 +18,7 @@ func (t *Tracker) lookupChannel(channelID int64) (channelSpec, error) {
 		return channelSpec{}, ErrChannelNotTracked
 	}
 
-	return t.startQueryLocked(tracked), nil
+	return tracked.startQuery(), nil
 }
 
 func (t *Tracker) collectChannels(channelIDs []int64) ([]channelSpec, error) {
@@ -31,7 +31,7 @@ func (t *Tracker) collectChannels(channelIDs []int64) ([]channelSpec, error) {
 			if tracked == nil || tracked.channel == nil {
 				continue
 			}
-			specs = append(specs, t.startQueryLocked(tracked))
+			specs = append(specs, tracked.startQuery())
 		}
 		return specs, nil
 	}
@@ -42,7 +42,7 @@ func (t *Tracker) collectChannels(channelIDs []int64) ([]channelSpec, error) {
 		if !ok || tracked == nil || tracked.channel == nil {
 			return nil, ErrChannelNotTracked
 		}
-		specs = append(specs, t.startQueryLocked(tracked))
+		specs = append(specs, tracked.startQuery())
 	}
 	return specs, nil
 }

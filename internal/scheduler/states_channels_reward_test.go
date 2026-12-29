@@ -7,6 +7,7 @@ import (
 
 	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/gql"
+	"twitchdropsminergo/internal/watch"
 )
 
 func TestHandleChannelsFetchUsesUnfilteredDirectoryForRewardCampaign(t *testing.T) {
@@ -68,6 +69,7 @@ func TestHandleChannelsFetchUsesUnfilteredDirectoryForRewardCampaign(t *testing.
 	})
 	scheduler.wantedGames = []domain.Game{game}
 	scheduler.snapshot = snapshotFromCampaigns(
+		mustCampaign(t, campaignSpec(now, "campaign-unwanted", domain.Game{ID: 2, Name: "Unwanted"}, now.Add(-time.Hour), now.Add(time.Hour), nil)),
 		mustCampaign(t, domain.CampaignSpec{
 			ID:               "reward:a62275d9-9fa6-43b8-9020-6ea9ebe4114b",
 			Name:             "Builder Cape",
@@ -99,9 +101,9 @@ func TestHandleChannelsFetchUsesUnfilteredDirectoryForRewardCampaign(t *testing.
 		t.Fatal("reward campaign 应触发游戏目录查询")
 	}
 
-	channel, ok := scheduler.channels[2747101]
+	channel, ok := scheduler.tracker.Channel(2747101)
 	if !ok {
-		t.Fatalf("reward campaign 目录频道应被加入调度列表: %#v", scheduler.channels)
+		t.Fatal("reward campaign 目录频道应被加入调度列表")
 	}
 	if channel.Stream == nil {
 		t.Fatalf("目录频道应在线: %#v", channel)
@@ -158,11 +160,13 @@ func TestHandleChannelsFetchPreservesDropsEnabledWhenRewardDirectoryDuplicatesNo
 	}
 
 	scheduler := newTestScheduler(t, testSchedulerOptions{
+		tracker:   newWatchTracker(t, struct{ watch.GQLClient }{}, struct{ watch.HTTPClient }{}),
 		gqlClient: gqlClient,
 	})
 	scheduler.wantedGames = []domain.Game{game}
 	scheduler.snapshot = snapshotFromCampaigns(
 		mustCampaign(t, campaignSpec(now, "campaign-normal", game, now.Add(-time.Hour), now.Add(time.Hour), nil)),
+		mustCampaign(t, campaignSpec(now, "campaign-normal-later", game, now.Add(30*time.Minute), now.Add(time.Hour), nil)),
 		mustCampaign(t, domain.CampaignSpec{
 			ID:               "reward:a62275d9-9fa6-43b8-9020-6ea9ebe4114b",
 			Name:             "Builder Cape",
@@ -194,7 +198,7 @@ func TestHandleChannelsFetchPreservesDropsEnabledWhenRewardDirectoryDuplicatesNo
 		t.Fatalf("应分别查询普通 drops 目录和 reward 目录: %d", requestCount)
 	}
 
-	channel := scheduler.channels[2747101]
+	channel := trackedChannel(scheduler, 2747101)
 	if channel.Stream == nil {
 		t.Fatalf("目录频道应在线: %#v", channel)
 	}

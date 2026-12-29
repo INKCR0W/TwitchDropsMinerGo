@@ -64,7 +64,7 @@ func TestSendWatchRequestsAllChunksAndCachesPlaylistPerBroadcast(t *testing.T) {
 		}},
 	})
 	channel := domain.Channel{ID: 88, Login: "watcher", Stream: &domain.Stream{BroadcastID: 1234}}
-	tracker.AddChannel(channel)
+	addChannel(tracker, channel)
 	for range 2 {
 		if ok, err := tracker.SendWatch(context.Background(), 88); err != nil || !ok {
 			t.Fatalf("SendWatch = %v, %v", ok, err)
@@ -82,7 +82,7 @@ func TestSendWatchRequestsAllChunksAndCachesPlaylistPerBroadcast(t *testing.T) {
 		t.Fatalf("观看请求顺序错误: %#v", requests)
 	}
 	channel.Stream.BroadcastID++
-	tracker.AddChannel(channel)
+	addChannel(tracker, channel)
 	if ok, err := tracker.SendWatch(context.Background(), 88); err != nil || !ok {
 		t.Fatalf("新直播 SendWatch = %v, %v", ok, err)
 	}
@@ -149,7 +149,7 @@ func TestSendWatchRejectsInvalidPlaylistAndRenewsFailedPlayback(t *testing.T) {
 					return httpclient.Response{StatusCode: 200, Body: []byte("#EXTM3U\nchunk.ts")}, nil
 				}},
 			})
-			tracker.AddChannel(domain.Channel{ID: 88, Login: "watcher", Stream: &domain.Stream{BroadcastID: 1234}})
+			addChannel(tracker, domain.Channel{ID: 88, Login: "watcher", Stream: &domain.Stream{BroadcastID: 1234}})
 			if ok, err := tracker.SendWatch(ctx, 88); ok || err == nil {
 				t.Fatalf("无效播放响应不应报告成功: %v, %v", ok, err)
 			}
@@ -208,7 +208,7 @@ func TestSendWatchTriesFailedRequestTwice(t *testing.T) {
 					return client.Do(t.Context(), request)
 				}},
 			})
-			tracker.AddChannel(domain.Channel{ID: 88, Login: "watcher", Stream: &domain.Stream{BroadcastID: 1234}})
+			addChannel(tracker, domain.Channel{ID: 88, Login: "watcher", Stream: &domain.Stream{BroadcastID: 1234}})
 			if ok, err := tracker.SendWatch(t.Context(), 88); ok || err == nil {
 				t.Fatalf("请求持续失败时不应报告成功: %v, %v", ok, err)
 			}

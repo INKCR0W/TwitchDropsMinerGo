@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -281,19 +280,4 @@ func (a *App) saveState(action string) error {
 		return fmt.Errorf("%s: %w", action, err)
 	}
 	return nil
-}
-
-func runtimeStateEqual(current RuntimeState, next RuntimeState) bool {
-	return reflect.DeepEqual(normalizeStateComparisonTimes(current), normalizeStateComparisonTimes(next))
-}
-
-func normalizeStateComparisonTimes(state RuntimeState) RuntimeState {
-	// UTC 统一时区并去掉 monotonic 信息，让相等性只取决于时刻
-	state.LastStartedAt = state.LastStartedAt.UTC()
-	state.LastStoppedAt = state.LastStoppedAt.UTC()
-	state.UpdatedAt = time.Time{}
-	state.HeartbeatAt = state.HeartbeatAt.UTC()
-	state.Schedule.LastProgressAt = state.Schedule.LastProgressAt.UTC()
-	state.Schedule.ErrorSince = state.Schedule.ErrorSince.UTC()
-	return state
 }

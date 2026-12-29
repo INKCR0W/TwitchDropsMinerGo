@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"time"
-
-	"twitchdropsminergo/internal/domain"
 )
 
 var errWatchInterrupted = errors.New("watch 循环被中断")
@@ -13,11 +11,6 @@ var errWatchInterrupted = errors.New("watch 循环被中断")
 const progressPushTimeout = 120 * time.Second
 
 func (s *Scheduler) watch(channelID int64) {
-	var (
-		channel domain.Channel
-		ok      bool
-	)
-
 	s.mu.Lock()
 	changed := s.watchingChannelID != channelID
 	s.watchingChannelID = channelID
@@ -29,11 +22,10 @@ func (s *Scheduler) watch(channelID int64) {
 		s.progressPushDeadline = now.Add(progressPushTimeout)
 		s.lastProgressPollAt = time.Time{}
 	}
-	channel, ok = s.channels[channelID]
 	s.mu.Unlock()
 
 	if changed {
-		if ok {
+		if channel, ok := s.tracker.Channel(channelID); ok {
 			s.logger.Info("切换观看频道", watchingLogAttrs(channel)...)
 		} else {
 			s.logger.Info("切换观看频道", "channel_id", channelID)
@@ -50,7 +42,6 @@ func (s *Scheduler) stopWatching(channelID int64) {
 		return
 	}
 	changed := channelID != 0 || !s.lastProgressAt.IsZero()
-	channel, ok := s.channels[channelID]
 	s.watchingChannelID = 0
 	s.lastProgressAt = time.Time{}
 	s.progressPushDeadline = time.Time{}
@@ -60,7 +51,7 @@ func (s *Scheduler) stopWatching(channelID int64) {
 
 	if changed {
 		if channelID != 0 {
-			if ok {
+			if channel, ok := s.tracker.Channel(channelID); ok {
 				s.logger.Info("停止观看频道", watchingLogAttrs(channel)...)
 			} else {
 				s.logger.Info("停止观看频道", "channel_id", channelID)
@@ -83,7 +74,7 @@ func (s *Scheduler) watchLoop(ctx context.Context) {
 			return
 		}
 
-		channel, exists := s.channel(channelID)
+		channel, exists := s.tracker.Channel(channelID)
 		if !exists || !channel.Online() {
 			// 频道可能在被选中后、开始观看前下播，那时的变化事件不会触发换台
 			s.stopWatching(channelID)

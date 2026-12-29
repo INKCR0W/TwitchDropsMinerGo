@@ -82,7 +82,6 @@ func (s *Scheduler) handleGamesUpdate(ctx context.Context) State {
 	wantedGames := s.computeWantedGames(s.nowUTC())
 	s.mu.Lock()
 	s.wantedGames = wantedGames
-	s.fullCleanup = true
 	s.mu.Unlock()
 	s.logWantedGamesUpdate(previousWantedGames, wantedGames)
 	s.logger.Info("游戏筛选完成", "wanted_game_count", len(wantedGames))

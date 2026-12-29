@@ -29,11 +29,10 @@ func parseGetStreamInfoResponse(spec channelSpec, response gql.Response) (fetche
 	settingsData := optionalMap(userValue["broadcastSettings"])
 
 	stream := &domain.Stream{
-		BroadcastID:  int64Value(streamData, "id"),
-		Game:         parseGame(optionalMap(settingsData["game"])),
-		Viewers:      int(int64Value(streamData, "viewersCount")),
-		Title:        stringValue(settingsData, "title"),
-		DropsEnabled: true,
+		BroadcastID: int64Value(streamData, "id"),
+		Game:        parseGame(optionalMap(settingsData["game"])),
+		Viewers:     int(int64Value(streamData, "viewersCount")),
+		Title:       stringValue(settingsData, "title"),
 	}
 
 	return fetchedChannel{

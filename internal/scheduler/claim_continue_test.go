@@ -59,7 +59,6 @@ func TestWithheldClaimWhileWatchingRequestsOneRefresh(t *testing.T) {
 func newClaimingScheduler(t *testing.T, currentDrop func(context.Context) (gql.Response, error)) (*Scheduler, *logBuffer) {
 	t.Helper()
 	logs := &logBuffer{}
-	rust, apex := domain.Game{ID: 1, Name: "Rust"}, domain.Game{ID: 2, Name: "Apex"}
 	backend := &claimChainBackend{startedAt: time.Now(), claimDelay: 500 * time.Millisecond}
 	tracker := newFakeTracker()
 	scheduler := newTestScheduler(t, testSchedulerOptions{
@@ -75,7 +74,7 @@ func newClaimingScheduler(t *testing.T, currentDrop func(context.Context) (gql.R
 	})
 	scheduler.snapshot = snapshotFromCampaigns(mustCampaign(t, backend.campaignAt(0)))
 	for id, game := range map[int64]*domain.Game{9: &rust, 10: &apex} {
-		scheduler.upsertChannel(domain.Channel{ID: id, Login: "live", Stream: &domain.Stream{BroadcastID: id, Game: game, DropsEnabled: true}})
+		trackChannels(scheduler, domain.Channel{ID: id, Login: "live", Stream: &domain.Stream{BroadcastID: id, Game: game, DropsEnabled: true}})
 	}
 	scheduler.watch(9)
 	return scheduler, logs

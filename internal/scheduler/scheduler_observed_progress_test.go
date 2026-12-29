@@ -187,7 +187,7 @@ func TestResolveProgressKeepsChannelWhenAnotherCampaignStillEarnable(t *testing.
 	scheduler.settings.EnableBadgesEmotes = true
 	scheduler.snapshot = snapshotFromCampaigns(badges, esports)
 	scheduler.wantedGames = []domain.Game{siege, badges.Game}
-	scheduler.channels = map[int64]domain.Channel{1: channel}
+	trackChannels(scheduler, channel)
 
 	scheduler.resolveProgress(context.Background(), channel, true)
 

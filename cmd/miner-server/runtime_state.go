@@ -125,7 +125,6 @@ func buildRuntimeObservation(settings config.Settings, authSnapshot auth.Snapsho
 			WantedGames:            convertGames(schedulerSnapshot.WantedGames),
 			WatchingChannelID:      schedulerSnapshot.WatchingChannelID,
 			SelectedChannelID:      schedulerSnapshot.SelectedChannelID,
-			FullCleanup:            schedulerSnapshot.FullCleanup,
 			LastProgressAt:         schedulerSnapshot.LastProgressAt,
 			LastError:              schedulerSnapshot.LastError,
 			ErrorSince:             schedulerSnapshot.ErrorSince,

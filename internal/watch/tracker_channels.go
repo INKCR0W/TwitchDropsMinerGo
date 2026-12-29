@@ -1,38 +1,72 @@
 package watch
 
 import (
+	"maps"
 	"reflect"
+	"slices"
+	"time"
 
 	"twitchdropsminergo/internal/domain"
 )
 
-func (t *Tracker) AddChannel(channel domain.Channel) {
-	if t == nil || channel.ID <= 0 {
-		return
-	}
-
+// AddChannel 加入 startedAt 开始查询的目录里的频道，已在跟踪的更新直播信息
+func (t *Tracker) AddChannel(channel domain.Channel, startedAt time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	cloned := cloneChannel(&channel)
-	cloned.PendingStream = false // 是否在等待复核由跟踪器自己决定
-	if existing, ok := t.channels[channel.ID]; ok && existing != nil {
-		if cloned.DisplayName == "" {
-			cloned.DisplayName = existing.channel.DisplayName
-		}
-		if cloned.Stream == nil {
-			cloned.Stream = cloneStream(existing.channel.Stream)
-		}
-		cloned.PendingStream = existing.channel.PendingStream
-		existing.updatedSeq = t.nextSequenceLocked()
-		existing.channel = &cloned
+	tracked := t.trackLocked(channel, startedAt)
+	if channel.Stream == nil {
 		return
 	}
-
-	t.channels[channel.ID] = &trackedChannel{
-		channel:    &cloned,
-		updatedSeq: t.nextSequenceLocked(),
+	tracked.dropsListed = tracked.dropsListed || channel.Stream.DropsEnabled
+	stream := *channel.Stream
+	if known := tracked.channel.Stream; tracked.channel.ACLBased && known != nil && sameBroadcast(known, &stream) {
+		// 目录不说明可推进的活动。限定频道每次拉取都会重新查，普通频道不会，沿用会一直是旧的
+		stream.OfferedCampaignIDs = known.OfferedCampaignIDs
 	}
+	tracked.apply(startedAt, fetchedChannel{DisplayName: channel.DisplayName, Stream: &stream})
+}
+
+// SetACLChannels 把限定频道换成 channels，还没跟踪的一并加入，不在其中的变回普通频道
+func (t *Tracker) SetACLChannels(channels []domain.Channel) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	for _, tracked := range t.channels {
+		tracked.channel.ACLBased = false
+	}
+	for _, channel := range channels {
+		t.trackLocked(channel, time.Now()).channel.ACLBased = true
+	}
+}
+
+// trackLocked 返回跟踪中的频道，还没有时加入。更早开始的查询不属于它，移除前的事件也仍然有效
+func (t *Tracker) trackLocked(channel domain.Channel, trustFrom time.Time) *trackedChannel {
+	tracked, ok := t.channels[channel.ID]
+	if !ok {
+		if previous := t.removed[channel.ID]; previous.After(trustFrom) {
+			trustFrom = previous
+		}
+		tracked = &trackedChannel{
+			channel:   &domain.Channel{ID: channel.ID, DisplayName: channel.DisplayName},
+			trustFrom: trustFrom,
+		}
+		t.channels[channel.ID] = tracked
+	}
+	tracked.channel.Login = channel.Login
+	return tracked
+}
+
+// sameBroadcast 判断两者是否同一场直播和游戏，换了之后可推进的活动要重新查
+func sameBroadcast(a, b *domain.Stream) bool {
+	return a.BroadcastID == b.BroadcastID && gameID(a) == gameID(b)
+}
+
+func gameID(stream *domain.Stream) int64 {
+	if stream.Game == nil {
+		return 0
+	}
+	return stream.Game.ID
 }
 
 func (t *Tracker) RemoveChannel(channelID int64) {
@@ -49,6 +83,9 @@ func (t *Tracker) RemoveChannel(channelID int64) {
 	}
 	tracked.stopRecheck()
 	delete(t.channels, channelID)
+
+	t.removed[channelID] = tracked.trustFrom
+	maps.DeleteFunc(t.removed, func(_ int64, trustFrom time.Time) bool { return time.Until(trustFrom) <= 0 })
 }
 
 func (t *Tracker) Channel(channelID int64) (domain.Channel, bool) {
@@ -67,69 +104,33 @@ func (t *Tracker) Channel(channelID int64) (domain.Channel, bool) {
 	return cloneChannel(tracked.channel), true
 }
 
-func (t *Tracker) applyFetched(spec channelSpec, fetched fetchedChannel) {
-	var (
-		before  domain.Channel
-		after   domain.Channel
-		handler func(before, after domain.Channel)
-		changed bool
-	)
-
+// Channels 返回全部频道，按 ID 排序
+func (t *Tracker) Channels() []domain.Channel {
 	t.mu.Lock()
-	defer func() {
-		t.mu.Unlock()
-		if changed && handler != nil {
-			handler(before, after)
-		}
-	}()
+	defer t.mu.Unlock()
 
-	tracked, ok := t.channels[spec.ID]
-	if !ok || tracked == nil || tracked.channel == nil {
-		return
+	channels := make([]domain.Channel, 0, len(t.channels))
+	for _, channelID := range slices.Sorted(maps.Keys(t.channels)) {
+		channels = append(channels, cloneChannel(t.channels[channelID].channel))
 	}
-	if spec.StartSeq < tracked.updatedSeq {
-		return
-	}
-	before = cloneChannel(tracked.channel)
-
-	tracked.updatedSeq = spec.StartSeq
-	if spec.StartSeq > tracked.eventSeq {
-		tracked.stopRecheck()
-	}
-	if fetched.DisplayName != "" {
-		tracked.channel.DisplayName = fetched.DisplayName
-	}
-	tracked.channel.Stream = cloneStream(fetched.Stream)
-	after = cloneChannel(tracked.channel)
-	handler = t.onChange
-	changed = !reflect.DeepEqual(before, after)
+	return channels
 }
 
-func (t *Tracker) setOffline(channelID int64) {
-	var (
-		before  domain.Channel
-		after   domain.Channel
-		handler func(before, after domain.Channel)
-		changed bool
-	)
-
+// update 修改跟踪中的频道，有变化时在释放锁之后通知
+func (t *Tracker) update(channelID int64, change func(*trackedChannel)) {
 	t.mu.Lock()
-	defer func() {
-		t.mu.Unlock()
-		if changed && handler != nil {
-			handler(before, after)
-		}
-	}()
-
 	tracked, ok := t.channels[channelID]
-	if !ok || tracked == nil || tracked.channel == nil {
+	if !ok {
+		t.mu.Unlock()
 		return
 	}
-	before = cloneChannel(tracked.channel)
-	tracked.updatedSeq = t.nextSequenceLocked()
-	tracked.stopRecheck()
-	tracked.channel.Stream = nil
-	after = cloneChannel(tracked.channel)
-	handler = t.onChange
-	changed = !reflect.DeepEqual(before, after)
+	before := cloneChannel(tracked.channel)
+	change(tracked)
+	after := cloneChannel(tracked.channel)
+	handler := t.onChange
+	t.mu.Unlock()
+
+	if handler != nil && !reflect.DeepEqual(before, after) {
+		handler(before, after)
+	}
 }

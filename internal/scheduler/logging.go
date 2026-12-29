@@ -126,16 +126,21 @@ func (s *Scheduler) logNoWatchableChannel(channels []domain.Channel) {
 	)
 }
 
-func (s *Scheduler) logChannelsFetchSummary(aclCount int, directoryCount int, totalCount int, onlineCount int) {
-	if s == nil {
-		return
+func (s *Scheduler) logChannelsFetchSummary(channels []domain.Channel) {
+	aclCount, onlineCount := 0, 0
+	for _, channel := range channels {
+		if channel.ACLBased {
+			aclCount++
+		}
+		if channel.Online() {
+			onlineCount++
+		}
 	}
-
 	s.logger.Info(
 		"频道抓取完成",
 		"acl_channel_count", aclCount,
-		"directory_channel_count", directoryCount,
-		"total_channel_count", totalCount,
+		"directory_channel_count", len(channels)-aclCount,
+		"total_channel_count", len(channels),
 		"online_channel_count", onlineCount,
 	)
 }
@@ -154,7 +159,6 @@ func watchingLogAttrs(channel domain.Channel) []any {
 		if channel.Stream.Viewers > 0 {
 			attrs = append(attrs, "viewers", channel.Stream.Viewers)
 		}
-		attrs = append(attrs, "drops_enabled", channel.Stream.DropsEnabled)
 	}
 	return attrs
 }

@@ -5,7 +5,6 @@ import (
 	"io"
 	"log/slog"
 	"slices"
-	"sort"
 	"time"
 
 	"twitchdropsminergo/internal/config"
@@ -107,7 +106,6 @@ func New(options Options) (*Scheduler, error) {
 		rewardPruneGrace:  rewardPruneGrace,
 		state:             StateIdle,
 		pending:           make(pendingSteps),
-		channels:          make(map[int64]domain.Channel),
 		stalledChannels:   make(map[int64]time.Time),
 		unclaimedOutcomes: make(map[string]claimOutcome),
 		stepRequested:     make(chan struct{}, 1),
@@ -132,25 +130,17 @@ func (s *Scheduler) StatusSnapshot() StatusSnapshot {
 		WantedGames:            append([]domain.Game(nil), s.wantedGames...),
 		WatchingChannelID:      s.watchingChannelID,
 		SelectedChannelID:      s.selectedChannelID,
-		FullCleanup:            s.fullCleanup,
 		LastProgressAt:         s.lastProgressAt,
-		Channels:               make([]domain.Channel, 0, len(s.channels)),
+		Channels:               s.tracker.Channels(),
 		InventoryCampaignCount: len(s.snapshot.Campaigns),
 		InventoryDropCount:     len(s.snapshot.Drops),
 		UserTopicUserID:        s.userTopicUserID,
-	}
-	for _, channel := range s.channels {
-		status.Channels = append(status.Channels, cloneChannel(channel))
 	}
 	if s.lastRuntimeError != nil {
 		status.LastError = s.lastRuntimeError.Error()
 		status.ErrorSince = s.runtimeErrorSince
 	}
 	s.mu.RUnlock()
-
-	sort.Slice(status.Channels, func(i, j int) bool {
-		return status.Channels[i].ID < status.Channels[j].ID
-	})
 
 	authSnapshot := s.authState.Snapshot()
 	status.AuthenticatedUserID = authSnapshot.UserID
@@ -225,19 +215,4 @@ func (s *Scheduler) WatchingChannelID() int64 {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.watchingChannelID
-}
-
-func (s *Scheduler) Channels() []domain.Channel {
-	if s == nil {
-		return nil
-	}
-
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	channels := make([]domain.Channel, 0, len(s.channels))
-	for _, channel := range s.channels {
-		channels = append(channels, cloneChannel(channel))
-	}
-	return channels
 }

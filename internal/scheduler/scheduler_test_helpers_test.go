@@ -2,7 +2,11 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
+	"maps"
+	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -11,13 +15,14 @@ import (
 	"twitchdropsminergo/internal/config"
 	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/inventory"
+	"twitchdropsminergo/internal/pubsub"
 )
 
 type testSchedulerOptions struct {
 	logger            *slog.Logger
 	settings          config.Settings
 	refresher         InventoryRefresher
-	tracker           *fakeTracker
+	tracker           WatchTracker
 	pubsub            *fakePubSub
 	gqlClient         GQLClient
 	authState         AuthState
@@ -30,6 +35,63 @@ type testSchedulerOptions struct {
 	maintenanceReload time.Duration
 	errorRetryDelay   time.Duration
 	rewardPruneGrace  time.Duration
+}
+
+// fakePubSub 保存当前订阅，push 只把事件送给订阅了的 topic
+type fakePubSub struct {
+	mu      sync.Mutex
+	started int
+	topics  map[string]pubsub.Topic
+}
+
+func (f *fakePubSub) Start(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.started++
+	return nil
+}
+
+func (f *fakePubSub) AddTopics(topics ...pubsub.Topic) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.topics == nil {
+		f.topics = make(map[string]pubsub.Topic)
+	}
+	for _, topic := range topics {
+		f.topics[topic.Key()] = topic
+	}
+	return nil
+}
+
+func (f *fakePubSub) RemoveTopics(keys ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, key := range keys {
+		delete(f.topics, key)
+	}
+}
+
+func (f *fakePubSub) Stop(context.Context, bool) error {
+	return nil
+}
+
+func (f *fakePubSub) subscribedKeys() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Sorted(maps.Keys(f.topics))
+}
+
+func (f *fakePubSub) push(t *testing.T, key string, message string) {
+	t.Helper()
+	f.mu.Lock()
+	topic, ok := f.topics[key]
+	f.mu.Unlock()
+	if !ok {
+		t.Fatalf("没有订阅 %s", key)
+	}
+	if err := topic.Handler()(t.Context(), pubsub.Event{Topic: topic, Message: json.RawMessage(message)}); err != nil {
+		t.Fatalf("处理事件返回错误: %v", err)
+	}
 }
 
 func newTestScheduler(t *testing.T, options testSchedulerOptions) *Scheduler {
@@ -122,12 +184,16 @@ func requestedStep(s *Scheduler) State {
 	return step
 }
 
-func trackerPubSubKeys(s *Scheduler) []string {
-	fake, ok := s.pubsub.(*fakePubSub)
-	if !ok {
-		return nil
+// trackChannels 把频道放进调度器的跟踪器
+func trackChannels(s *Scheduler, channels ...domain.Channel) {
+	for _, channel := range channels {
+		s.tracker.AddChannel(channel, s.now())
 	}
-	return fake.addedKeys()
+}
+
+func trackedChannel(s *Scheduler, channelID int64) domain.Channel {
+	channel, _ := s.tracker.Channel(channelID)
+	return channel
 }
 
 func mustCampaign(t *testing.T, spec domain.CampaignSpec) *domain.DropsCampaign {

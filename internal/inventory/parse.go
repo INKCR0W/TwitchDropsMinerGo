@@ -122,7 +122,6 @@ func parseAllowedChannels(value any) []domain.Channel {
 			ID:          channelID,
 			Login:       login,
 			DisplayName: stringValue(channelData, "displayName"),
-			ACLBased:    true,
 		})
 	}
 

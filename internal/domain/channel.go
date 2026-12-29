@@ -21,7 +21,7 @@ type Channel struct {
 	DisplayName   string
 	Stream        *Stream
 	ACLBased      bool
-	PendingStream bool
+	PendingStream bool // 收到了开播迹象，复核还没结束
 }
 
 func (c *Channel) Name() string {
@@ -36,10 +36,6 @@ func (c *Channel) Name() string {
 
 func (c *Channel) Online() bool {
 	return c != nil && c.Stream != nil
-}
-
-func (c *Channel) Offline() bool {
-	return c != nil && c.Stream == nil && !c.PendingStream
 }
 
 func (c *Channel) PendingOnline() bool {

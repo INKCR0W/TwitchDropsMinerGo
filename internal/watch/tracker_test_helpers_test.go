@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/gql"
 	"twitchdropsminergo/internal/httpclient"
 )
@@ -13,7 +14,6 @@ type testTrackerOptions struct {
 	gqlClient   GQLClient
 	httpClient  HTTPClient
 	authState   AuthState
-	sleep       func(context.Context, time.Duration) error
 	onlineDelay time.Duration
 }
 
@@ -47,8 +47,6 @@ func newTestTracker(t *testing.T, options testTrackerOptions) *Tracker {
 		HTTPClient:  httpClient,
 		AuthState:   authState,
 		OnlineDelay: options.onlineDelay,
-		Clock:       testNow,
-		Sleep:       options.sleep,
 	})
 	if err != nil {
 		t.Fatalf("NewTracker 返回错误: %v", err)
@@ -60,6 +58,11 @@ func newTestTracker(t *testing.T, options testTrackerOptions) *Tracker {
 	})
 
 	return tracker
+}
+
+// addChannel 加入频道，直播信息视为此刻查到的结果
+func addChannel(tracker *Tracker, channel domain.Channel) {
+	tracker.AddChannel(channel, time.Now())
 }
 
 type fakeGQLClient struct {
@@ -103,7 +106,3 @@ func (f *fakeHTTPClient) Do(_ context.Context, request httpclient.Request) (http
 type fakeAuthState struct{}
 
 func (f *fakeAuthState) Validate(context.Context) error { return nil }
-
-func testNow() time.Time {
-	return time.Date(2026, 4, 11, 8, 0, 0, 0, time.UTC)
-}

@@ -80,7 +80,7 @@ func newStallScheduler(t *testing.T, now time.Time) (*Scheduler, domain.Channel)
 	scheduler.wantedGames = []domain.Game{game}
 
 	channel := stallTestChannel(game)
-	scheduler.channels = map[int64]domain.Channel{channel.ID: channel}
+	trackChannels(scheduler, channel)
 	scheduler.watchingChannelID = channel.ID
 	return scheduler, channel
 }
@@ -205,7 +205,7 @@ func TestBumpLocalTimedRewardResetsStallClock(t *testing.T) {
 			DropsEnabled: true,
 		},
 	}
-	scheduler.channels = map[int64]domain.Channel{channel.ID: channel}
+	trackChannels(scheduler, channel)
 	scheduler.watchingChannelID = channel.ID
 	scheduler.lastAdvanceAt = now.Add(-11 * time.Minute)
 

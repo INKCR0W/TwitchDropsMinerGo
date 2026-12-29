@@ -20,8 +20,8 @@ func TestWatchLogsChannelAndGameOnSwitch(t *testing.T) {
 	game := domain.Game{ID: 1, Name: "Rust"}
 
 	scheduler := newTestScheduler(t, testSchedulerOptions{logger: logger})
-	scheduler.channels = map[int64]domain.Channel{
-		7: {
+	trackChannels(scheduler,
+		domain.Channel{
 			ID:          7,
 			Login:       "rustlive",
 			DisplayName: "Rust Live",
@@ -32,7 +32,7 @@ func TestWatchLogsChannelAndGameOnSwitch(t *testing.T) {
 				DropsEnabled: true,
 			},
 		},
-	}
+	)
 
 	scheduler.watch(7)
 
@@ -71,7 +71,6 @@ func TestWatchLoopSendsWatchAndBumpsMinutesOnFallback(t *testing.T) {
 	})
 	scheduler.snapshot = snapshotFromCampaigns(campaign)
 	scheduler.wantedGames = []domain.Game{game}
-	scheduler.channels = tracker.snapshot()
 	scheduler.watchingChannelID = 99
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -115,7 +114,6 @@ func TestWatchLoopKeepsSendingWhileProgressQueryStalls(t *testing.T) {
 		})
 		scheduler.snapshot = snapshotFromCampaigns(campaign)
 		scheduler.wantedGames = []domain.Game{game}
-		scheduler.channels = tracker.snapshot()
 		scheduler.watch(99)
 
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
@@ -244,7 +242,6 @@ func TestWatchLoopSkipsFallbackWhenProgressUpdatedAfterSend(t *testing.T) {
 
 	scheduler.snapshot = snapshotFromCampaigns(campaign)
 	scheduler.wantedGames = []domain.Game{game}
-	scheduler.channels = tracker.snapshot()
 	scheduler.watchingChannelID = 99
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -282,7 +279,7 @@ func TestProgressPollingWaitsForPushAndResumesAfterSilence(t *testing.T) {
 	scheduler.snapshot = snapshotFromCampaigns(campaign)
 	scheduler.wantedGames = []domain.Game{game}
 	channel := domain.Channel{ID: 1, Login: "channel", Stream: &domain.Stream{Game: &game, DropsEnabled: true}}
-	scheduler.channels = map[int64]domain.Channel{1: channel, 2: {ID: 2, Login: "second", Stream: channel.Stream}}
+	trackChannels(scheduler, channel, domain.Channel{ID: 2, Login: "second", Stream: channel.Stream})
 	scheduler.watch(1)
 	for _, step := range []struct {
 		seconds       int
@@ -317,7 +314,7 @@ func TestProgressPollingWaitsForPushAndResumesAfterSilence(t *testing.T) {
 	// 切台、停止后重新观看，都应重新等待推送
 	now = start.Add(431 * time.Second)
 	scheduler.watch(2)
-	second := scheduler.channels[2]
+	second := trackedChannel(scheduler, 2)
 	now = now.Add(119 * time.Second)
 	scheduler.resolveProgress(context.Background(), second, true)
 	if polls != 3 {
@@ -356,7 +353,7 @@ func TestRewardEstimateKeepsMinuteCadenceWhilePollingFails(t *testing.T) {
 	scheduler.snapshot = snapshotFromCampaigns(campaign)
 	scheduler.wantedGames = []domain.Game{game}
 	channel := domain.Channel{ID: 1, Login: "channel", Stream: &domain.Stream{Game: &game}}
-	scheduler.channels = map[int64]domain.Channel{1: channel}
+	trackChannels(scheduler, channel)
 	scheduler.watch(1)
 	for _, step := range []struct {
 		seconds       int

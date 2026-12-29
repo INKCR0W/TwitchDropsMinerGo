@@ -1,52 +1,31 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
-	"sort"
 	"time"
 
 	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/pubsub"
 )
 
+// handleChannelsCleanup 移除正在播其他游戏的频道，没有目标游戏时全部移除。
+// 不在播的可能正等着开播复核，去留由拉取步骤决定
 func (s *Scheduler) handleChannelsCleanup() State {
-	s.mu.RLock()
-	fullCleanup := s.fullCleanup
-	wantedGames := slices.Clone(s.wantedGames)
-	channels := make([]domain.Channel, 0, len(s.channels))
-	for _, channel := range s.channels {
-		channels = append(channels, cloneChannel(channel))
-	}
-	s.mu.RUnlock()
+	wantedGames := s.WantedGames()
 
 	toRemove := make([]int64, 0)
-	if len(wantedGames) == 0 || fullCleanup {
-		for _, channel := range channels {
+	for _, channel := range s.tracker.Channels() {
+		game := channel.CurrentGame()
+		if len(wantedGames) == 0 || (!channel.ACLBased && game != nil && !gameInList(*game, wantedGames)) {
 			toRemove = append(toRemove, channel.ID)
 		}
-	} else {
-		for _, channel := range channels {
-			if channel.ACLBased {
-				continue
-			}
-			if channel.Offline() {
-				toRemove = append(toRemove, channel.ID)
-				continue
-			}
-			game := channel.CurrentGame()
-			if game == nil || !gameInList(*game, wantedGames) {
-				toRemove = append(toRemove, channel.ID)
-			}
-		}
 	}
-
 	s.removeChannels(toRemove)
-
-	s.mu.Lock()
-	s.fullCleanup = false
-	s.mu.Unlock()
 
 	if len(wantedGames) == 0 {
 		return StateIdle
@@ -54,209 +33,169 @@ func (s *Scheduler) handleChannelsCleanup() State {
 	return stepAfter(StateChannelsCleanup)
 }
 
+// handleChannelsFetch 查询全部来源并原地更新频道，个别来源失败时先用已有频道，整步稍后重试
 func (s *Scheduler) handleChannelsFetch(ctx context.Context) (State, error) {
+	aclChannels, directories := s.channelSources()
+	found := make(map[int64]bool)
+	err := errors.Join(
+		s.queryACLChannels(ctx, aclChannels, found),
+		s.queryDirectories(ctx, directories, found),
+	)
+	s.keepWatchingChannel(ctx, found)
+	s.pruneChannels(found, err == nil)
+
+	channels := s.tracker.Channels()
+	s.logChannelsFetchSummary(channels)
+	if err := errors.Join(err, s.subscribeChannels(channels)); err != nil {
+		return noStep, err
+	}
+	return stepAfter(StateChannelsFetch), nil
+}
+
+// channelSources 列出一小时内可推进的活动要用的限定频道和游戏目录
+func (s *Scheduler) channelSources() (map[int64]domain.Channel, []gameDirectory) {
 	now := s.nowUTC()
 	settings := s.settingsCopy()
-	snapshot := s.snapshotCopy()
 	wantedGames := s.WantedGames()
 
-	existing := s.channelsMapCopy()
-	newChannels := make(map[int64]domain.Channel, len(existing))
-	for channelID, channel := range existing {
-		newChannels[channelID] = channel
-	}
-
-	nextHour := now.Add(time.Hour)
 	aclChannels := make(map[int64]domain.Channel)
-	noACLGames := make(map[string]domain.Game)
-	rewardNoACLGames := make(map[string]domain.Game)
-
-	earnableFound := false
-	for _, campaign := range snapshot.Inventory {
-		if campaign == nil ||
-			!gameInList(campaign.Game, wantedGames) ||
-			!campaign.CanEarnWithin(now, nextHour, settings.EnableBadgesEmotes) {
+	var directories []gameDirectory
+	for _, campaign := range s.snapshotCopy().Inventory {
+		if !gameInList(campaign.Game, wantedGames) ||
+			!campaign.CanEarnWithin(now, now.Add(time.Hour), settings.EnableBadgesEmotes) {
 			continue
 		}
-
-		earnableFound = true
 		if len(campaign.AllowedChannels) > 0 {
 			for _, channel := range campaign.AllowedChannels {
-				if _, exists := newChannels[channel.ID]; exists {
-					continue
-				}
 				aclChannels[channel.ID] = channel
 			}
 			continue
 		}
-		if campaign.IsRewardCampaign {
-			rewardNoACLGames[gameKey(campaign.Game)] = campaign.Game
-			continue
+		directory := gameDirectory{game: campaign.Game, dropsEnabled: !campaign.IsRewardCampaign}
+		if !slices.ContainsFunc(directories, directory.equal) {
+			directories = append(directories, directory)
 		}
-		noACLGames[gameKey(campaign.Game)] = campaign.Game
 	}
 
-	if !earnableFound {
+	// 整批失败时后面的目录不再查，所以优先的游戏排在前面
+	slices.SortStableFunc(directories, func(a, b gameDirectory) int {
+		return cmp.Compare(s.priorityIndexByGame(a.game, wantedGames), s.priorityIndexByGame(b.game, wantedGames))
+	})
+
+	if len(aclChannels) == 0 && len(directories) == 0 {
 		s.logger.Info(
 			"当前没有可推进的活动匹配规划游戏",
 			"wanted_game_count", len(wantedGames),
 			"wanted_games", formatGameNames(wantedGames),
 		)
 	}
+	return aclChannels, directories
+}
 
-	if len(aclChannels) > 0 {
-		ids := make([]int64, 0, len(aclChannels))
-		for _, channel := range aclChannels {
-			s.upsertChannel(channel)
-			newChannels[channel.ID] = cloneChannel(channel)
-			ids = append(ids, channel.ID)
+// queryACLChannels 把限定名单交给跟踪器并查询在播状态，名单里的频道都算有用，记入 found
+func (s *Scheduler) queryACLChannels(ctx context.Context, channels map[int64]domain.Channel, found map[int64]bool) error {
+	s.tracker.SetACLChannels(slices.Collect(maps.Values(channels)))
+	if len(channels) == 0 {
+		return nil
+	}
+	for channelID := range channels {
+		found[channelID] = true
+	}
+	if err := s.tracker.SyncChannels(ctx, slices.Sorted(maps.Keys(channels))...); err != nil {
+		return fmt.Errorf("批量同步 ACL 频道失败: %w", err)
+	}
+	return nil
+}
+
+// queryDirectories 分批查询目录，把列出的频道交给跟踪器并记入 found。
+// 整批失败时不再查剩下的，继续查多半也要等到请求超时，会一直选不了台
+func (s *Scheduler) queryDirectories(ctx context.Context, directories []gameDirectory, found map[int64]bool) error {
+	var failures []error
+	for len(directories) > 0 {
+		batch := directories[:min(len(directories), directoryBatchSize)]
+		// 要和跟踪器的时刻比较，nowUTC 会丢掉单调时钟
+		startedAt := s.now()
+		results, err := s.fetchDirectories(ctx, batch)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("%d 个频道目录没有查到: %w", len(directories), err))
+			break
 		}
-		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-		if err := s.tracker.SyncChannels(ctx, ids...); err != nil {
-			return noStep, fmt.Errorf("批量同步 ACL 频道失败: %w", err)
-		}
-		for _, channelID := range ids {
-			channel, ok := s.tracker.Channel(channelID)
-			if !ok {
+		for index, result := range results {
+			channels, err := parseDirectory(result.Response, batch[index].dropsEnabled)
+			if err = cmp.Or(result.Err, err); err != nil {
+				failures = append(failures, fmt.Errorf("查询 %s 的频道目录失败: %w", gameName(batch[index].game), err))
 				continue
 			}
-			newChannels[channelID] = channel
+			for _, channel := range channels {
+				s.tracker.AddChannel(channel, startedAt)
+				found[channel.ID] = true
+			}
 		}
+		directories = directories[len(batch):]
 	}
+	return errors.Join(failures...)
+}
 
-	games := make([]domain.Game, 0, len(noACLGames))
-	for _, game := range noACLGames {
-		games = append(games, game)
+// keepWatchingChannel 单独查询掉出目录前几名的当前频道，仍在播就继续保留
+func (s *Scheduler) keepWatchingChannel(ctx context.Context, found map[int64]bool) {
+	watching := s.currentWatchingChannel()
+	if watching == nil || found[watching.ID] {
+		return
 	}
-	s.sortGamesByPriority(games, wantedGames)
-	for _, game := range games {
-		channels, err := s.getLiveStreams(ctx, game, s.directoryLimit, true)
-		if err != nil {
-			return noStep, err
-		}
-		for _, channel := range channels {
-			carryOverKnownStream(newChannels[channel.ID], &channel)
-			s.upsertChannel(channel)
-			newChannels[channel.ID] = channel
-		}
+	if err := s.tracker.SyncChannels(ctx, watching.ID); err != nil {
+		s.logger.Warn("没有查到当前频道是否仍在播", "channel_id", watching.ID, "channel_login", watching.Login, "error", err)
+		return
 	}
+	refreshed, _ := s.tracker.Channel(watching.ID)
+	found[watching.ID] = refreshed.Online()
+}
 
-	rewardGames := make([]domain.Game, 0, len(rewardNoACLGames))
-	for _, game := range rewardNoACLGames {
-		rewardGames = append(rewardGames, game)
-	}
-	s.sortGamesByPriority(rewardGames, wantedGames)
-	for _, game := range rewardGames {
-		channels, err := s.getLiveStreams(ctx, game, s.directoryLimit, false)
-		if err != nil {
-			return noStep, err
-		}
-		for _, channel := range channels {
-			carryOverKnownStream(newChannels[channel.ID], &channel)
-			s.upsertChannel(channel)
-			newChannels[channel.ID] = channel
-		}
-	}
-
-	ordered := make([]domain.Channel, 0, len(newChannels))
-	for _, channel := range newChannels {
-		ordered = append(ordered, channel)
-	}
-	s.sortChannelsByPriority(ordered, wantedGames)
-
-	onlineCount := 0
-	for _, channel := range ordered {
-		if channel.Online() {
-			onlineCount++
-		}
-	}
-	directoryCount := 0
-	for _, channel := range ordered {
-		if !channel.ACLBased {
-			directoryCount++
-		}
-	}
-	s.logChannelsFetchSummary(len(aclChannels), directoryCount, len(ordered), onlineCount)
-
-	limit := min(len(ordered), s.maxChannels)
-	desired := make(map[int64]domain.Channel, limit)
-	for _, channel := range ordered[:limit] {
-		desired[channel.ID] = channel
-	}
-
+// pruneChannels 按优先级裁到上限，来源都查到时再移除这次没有出现的，待上线的频道等复核有结果再定
+func (s *Scheduler) pruneChannels(found map[int64]bool, complete bool) {
+	kept := 0
 	toRemove := make([]int64, 0)
-	for channelID := range existing {
-		if _, keep := desired[channelID]; keep {
+	for _, channel := range s.channelsSliceSortedByPriority() {
+		if kept == s.maxChannels || (complete && !found[channel.ID] && !channel.PendingOnline()) {
+			toRemove = append(toRemove, channel.ID)
 			continue
 		}
-		toRemove = append(toRemove, channelID)
-	}
-	for _, channel := range ordered[limit:] {
-		if _, existed := existing[channel.ID]; existed {
-			continue
-		}
-		toRemove = append(toRemove, channel.ID)
+		kept++
 	}
 	s.removeChannels(toRemove)
+}
 
-	for _, channel := range ordered[:limit] {
-		s.upsertChannel(channel)
-	}
-
-	topics := make([]pubsub.Topic, 0, len(desired)*2)
-	for channelID := range desired {
-		streamState, err := pubsub.ChannelTopic(pubsub.TopicStreamState, channelID, s.handleStreamState)
+// subscribeChannels 每次都提交全部频道，订阅被拒绝的 topic 靠这里重新加入
+func (s *Scheduler) subscribeChannels(channels []domain.Channel) error {
+	topics := make([]pubsub.Topic, 0, len(channels)*2)
+	for _, channel := range channels {
+		streamState, err := pubsub.ChannelTopic(pubsub.TopicStreamState, channel.ID, s.handleStreamState)
 		if err != nil {
-			return noStep, err
+			return err
 		}
-		streamUpdate, err := pubsub.ChannelTopic(pubsub.TopicStreamUpdate, channelID, s.handleStreamUpdate)
+		streamUpdate, err := pubsub.ChannelTopic(pubsub.TopicStreamUpdate, channel.ID, s.handleStreamUpdate)
 		if err != nil {
-			return noStep, err
+			return err
 		}
 		topics = append(topics, streamState, streamUpdate)
 	}
 	if err := s.pubsub.AddTopics(topics...); err != nil {
-		return noStep, fmt.Errorf("订阅频道 PubSub topic 失败: %w", err)
+		return fmt.Errorf("订阅频道 PubSub topic 失败: %w", err)
 	}
-
-	watchingChannel := s.currentWatchingChannel()
-	if watchingChannel != nil {
-		if refreshed, ok := s.channel(watchingChannel.ID); ok && s.canWatch(refreshed) {
-			s.watch(refreshed.ID)
-		} else {
-			s.stopWatching(watchingChannel.ID)
-		}
-	}
-
-	return stepAfter(StateChannelsFetch), nil
+	return nil
 }
 
 func (s *Scheduler) handleChannelSwitch() State {
-	var selected *domain.Channel
-	if channelID := s.selectedChannel(); channelID > 0 {
-		if channel, ok := s.channel(channelID); ok {
-			selected = &channel
-		}
-	}
-
-	if selected != nil && s.canWatch(*selected) {
+	if selected, ok := s.tracker.Channel(s.selectedChannel()); ok && s.canWatch(selected) {
 		s.watch(selected.ID)
 		return stepAfter(StateChannelSwitch)
 	}
 
 	channels := s.channelsSliceSortedByPriority()
-	var newWatching *domain.Channel
 	for _, channel := range channels {
-		channel := channel
 		if s.canWatch(channel) && s.shouldSwitch(channel) {
-			newWatching = &channel
-			break
+			s.watch(channel.ID)
+			return stepAfter(StateChannelSwitch)
 		}
-	}
-
-	if newWatching != nil {
-		s.watch(newWatching.ID)
-		return stepAfter(StateChannelSwitch)
 	}
 
 	if watching := s.currentWatchingChannel(); watching != nil && s.canWatch(*watching) {

@@ -68,7 +68,7 @@ func TestHandleInventoryFetchAddsUserTopics(t *testing.T) {
 		t.Fatalf("handleInventoryFetch 返回错误: %v", err)
 	}
 
-	added := pubsubManager.addedKeys()
+	added := pubsubManager.subscribedKeys()
 	for _, expected := range []string{"onsite-notifications.42", "user-drop-events.42"} {
 		if !slices.Contains(added, expected) {
 			t.Fatalf("缺少用户 topic %q, got=%#v", expected, added)
@@ -144,8 +144,8 @@ func TestStatusSnapshotIncludesSchedulerAndPubSubState(t *testing.T) {
 	scheduler.watchingChannelID = 20
 	scheduler.userTopicUserID = 42
 	scheduler.lastProgressAt = testTime()
-	scheduler.channels = map[int64]domain.Channel{
-		20: {
+	trackChannels(scheduler,
+		domain.Channel{
 			ID:    20,
 			Login: "watching",
 			Stream: &domain.Stream{
@@ -154,7 +154,7 @@ func TestStatusSnapshotIncludesSchedulerAndPubSubState(t *testing.T) {
 				DropsEnabled: true,
 			},
 		},
-	}
+	)
 	scheduler.lastRuntimeError = errors.New("模拟调度错误")
 	scheduler.runtimeErrorSince = time.Date(2026, 7, 14, 11, 0, 0, 0, time.UTC)
 

@@ -24,6 +24,7 @@ const (
 // liveChannel 模拟一个正在直播的频道，查询带回的是查询开始时的游戏
 type liveChannel struct {
 	game          atomic.Value
+	offline       atomic.Bool
 	singleFailing atomic.Bool
 	singleQueries atomic.Int32
 }
@@ -31,6 +32,9 @@ type liveChannel struct {
 func (c *liveChannel) reply(operation gql.Operation) gql.Response {
 	if operation.OperationName == "DropsHighlightService_AvailableDrops" {
 		return gql.Response{Data: map[string]any{"channel": nil}}
+	}
+	if c.offline.Load() {
+		return gql.Response{Data: map[string]any{"user": map[string]any{"stream": nil}}}
 	}
 	return gql.Response{Data: map[string]any{"user": map[string]any{
 		"stream":            map[string]any{"id": "10"},
@@ -63,9 +67,7 @@ func (c *liveChannel) DoBatch(ctx context.Context, operations []gql.Operation) (
 func (c *liveChannel) changeGame(t *testing.T, tracker *Tracker, game string) {
 	t.Helper()
 	c.game.Store(game)
-	if err := tracker.ProcessStreamUpdate(t.Context(), 1, json.RawMessage(`{}`)); err != nil {
-		t.Fatalf("ProcessStreamUpdate 返回错误: %v", err)
-	}
+	updateSettings(t, tracker)
 }
 
 // newLiveChannelTracker 跟踪频道 1，本地和实际状态都是正在直播 Old
@@ -74,17 +76,28 @@ func newLiveChannelTracker(t *testing.T) (*Tracker, *liveChannel) {
 	live := &liveChannel{}
 	live.game.Store("Old")
 	tracker := newTestTracker(t, testTrackerOptions{gqlClient: live})
-	tracker.AddChannel(domain.Channel{ID: 1, Login: "live", Stream: &domain.Stream{BroadcastID: 10, Game: &domain.Game{Name: "Old"}}})
+	addChannel(tracker, domain.Channel{ID: 1, Login: "live", Stream: &domain.Stream{BroadcastID: 10, Game: &domain.Game{Name: "Old"}}})
 	return tracker, live
 }
 
-func assertTrackedGame(t *testing.T, tracker *Tracker, game string, pending bool) {
+// assertTrackedGame 检查频道 1 正在播的游戏，空字符串表示不在播，以及复核是否还没结束
+func assertTrackedGame(t *testing.T, tracker *Tracker, game string, rechecking bool) {
 	t.Helper()
 	synctest.Wait()
-	channel, _ := tracker.Channel(1)
-	if current := channel.CurrentGame(); current == nil || current.Name != game || channel.PendingStream != pending {
-		t.Fatalf("期望游戏为 %s、待复核为 %t，实际为 %+v、%t", game, pending, current, channel.PendingStream)
+	tracker.mu.Lock()
+	defer tracker.mu.Unlock()
+	tracked := tracker.channels[1]
+	current := ""
+	if tracked.channel.Stream != nil {
+		current = tracked.channel.Stream.Game.Name
 	}
+	if active := tracked.cancelRecheck != nil; current != game || active != rechecking {
+		t.Fatalf("期望游戏为 %q、复核中为 %t，实际为 %q、%t", game, rechecking, current, active)
+	}
+}
+
+func listLiveChannel(tracker *Tracker, game string, startedAt time.Time) {
+	tracker.AddChannel(domain.Channel{ID: 1, Login: "live", Stream: &domain.Stream{BroadcastID: 10, Game: &domain.Game{Name: game}}}, startedAt)
 }
 
 func syncLiveChannel(t *testing.T, tracker *Tracker) {
@@ -99,9 +112,24 @@ func startSlowQuery(t *testing.T, tracker *Tracker) {
 	synctest.Wait()
 }
 
-func goOffline(t *testing.T, tracker *Tracker) {
+func goOffline(t *testing.T, tracker *Tracker) { pushStreamState(t, tracker, `{"type":"stream-down"}`) }
+
+func goOnline(t *testing.T, tracker *Tracker) { pushStreamState(t, tracker, `{"type":"stream-up"}`) }
+
+func pushViewers(t *testing.T, tracker *Tracker) {
+	pushStreamState(t, tracker, `{"type":"viewcount","viewers":77}`)
+}
+
+func updateSettings(t *testing.T, tracker *Tracker) {
 	t.Helper()
-	if err := tracker.ProcessStreamState(t.Context(), 1, json.RawMessage(`{"type":"stream-down"}`)); err != nil {
+	if err := tracker.ProcessStreamUpdate(t.Context(), 1, json.RawMessage(`{}`)); err != nil {
+		t.Fatalf("ProcessStreamUpdate 返回错误: %v", err)
+	}
+}
+
+func pushStreamState(t *testing.T, tracker *Tracker, message string) {
+	t.Helper()
+	if err := tracker.ProcessStreamState(t.Context(), 1, json.RawMessage(message)); err != nil {
 		t.Fatalf("ProcessStreamState 返回错误: %v", err)
 	}
 }

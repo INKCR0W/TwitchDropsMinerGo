@@ -3,6 +3,8 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -10,7 +12,6 @@ import (
 	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/gql"
 	"twitchdropsminergo/internal/inventory"
-	"twitchdropsminergo/internal/pubsub"
 	"twitchdropsminergo/internal/rewards"
 )
 
@@ -41,6 +42,14 @@ type fakeTracker struct {
 	sendCount        int
 }
 
+func cloneChannel(channel domain.Channel) domain.Channel {
+	if channel.Stream != nil {
+		stream := *channel.Stream
+		channel.Stream = &stream
+	}
+	return channel
+}
+
 func newFakeTracker() *fakeTracker {
 	return &fakeTracker{
 		channels: make(map[int64]domain.Channel),
@@ -53,10 +62,16 @@ func (f *fakeTracker) SetChannelChangeHandler(handler func(before, after domain.
 	f.onChange = handler
 }
 
-func (f *fakeTracker) AddChannel(channel domain.Channel) {
+func (f *fakeTracker) AddChannel(channel domain.Channel, _ time.Time) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.channels[channel.ID] = cloneChannel(channel)
+}
+
+func (f *fakeTracker) SetACLChannels(channels []domain.Channel) {
+	for _, channel := range channels {
+		f.AddChannel(channel, time.Time{})
+	}
 }
 
 func (f *fakeTracker) RemoveChannel(channelID int64) {
@@ -70,6 +85,16 @@ func (f *fakeTracker) Channel(channelID int64) (domain.Channel, bool) {
 	defer f.mu.Unlock()
 	channel, ok := f.channels[channelID]
 	return cloneChannel(channel), ok
+}
+
+func (f *fakeTracker) Channels() []domain.Channel {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	channels := make([]domain.Channel, 0, len(f.channels))
+	for _, channelID := range slices.Sorted(maps.Keys(f.channels)) {
+		channels = append(channels, cloneChannel(f.channels[channelID]))
+	}
+	return channels
 }
 
 func (f *fakeTracker) SyncChannels(ctx context.Context, channelIDs ...int64) error {
@@ -116,60 +141,10 @@ func (f *fakeTracker) applyChannel(channel domain.Channel) {
 	}
 }
 
-func (f *fakeTracker) snapshot() map[int64]domain.Channel {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	cloned := make(map[int64]domain.Channel, len(f.channels))
-	for channelID, channel := range f.channels {
-		cloned[channelID] = cloneChannel(channel)
-	}
-	return cloned
-}
-
 func (f *fakeTracker) sendWatchCalls() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.sendCount
-}
-
-type fakePubSub struct {
-	mu      sync.Mutex
-	started int
-	added   []string
-	removed []string
-}
-
-func (f *fakePubSub) Start(context.Context) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.started++
-	return nil
-}
-
-func (f *fakePubSub) AddTopics(topics ...pubsub.Topic) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, topic := range topics {
-		f.added = append(f.added, topic.Key())
-	}
-	return nil
-}
-
-func (f *fakePubSub) RemoveTopics(keys ...string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.removed = append(f.removed, keys...)
-}
-
-func (f *fakePubSub) Stop(context.Context, bool) error {
-	return nil
-}
-
-func (f *fakePubSub) addedKeys() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.added...)
 }
 
 type fakeGQLClient struct {
@@ -183,6 +158,14 @@ func (f *fakeGQLClient) Do(ctx context.Context, operation gql.Operation) (gql.Re
 	return f.doFunc(ctx, operation)
 }
 
+func (f *fakeGQLClient) DoBatch(ctx context.Context, operations []gql.Operation) ([]gql.BatchResult, error) {
+	results := make([]gql.BatchResult, len(operations))
+	for index, operation := range operations {
+		results[index].Response, results[index].Err = f.Do(ctx, operation)
+	}
+	return results, nil
+}
+
 type fakeAuthState struct {
 	snapshot auth.Snapshot
 }
@@ -190,6 +173,8 @@ type fakeAuthState struct {
 func (f *fakeAuthState) Snapshot() auth.Snapshot {
 	return f.snapshot
 }
+
+func (f *fakeAuthState) Validate(context.Context) error { return nil }
 
 type fakeRewardProgressStore struct {
 	mu       sync.Mutex

@@ -52,7 +52,7 @@ func TestRefresherRefreshBuildsInventoryIndicesAndTriggers(t *testing.T) {
 		t.Fatal("inventory 主数据应覆盖 details 中的 linked=false")
 	} else if activeCampaign.ImageURL != "https://static.example.com/game-alpha.jpg" {
 		t.Fatalf("boxArtURL 去尺寸失败: %q", activeCampaign.ImageURL)
-	} else if len(activeCampaign.AllowedChannels) != 1 || !activeCampaign.AllowedChannels[0].ACLBased {
+	} else if len(activeCampaign.AllowedChannels) != 1 {
 		t.Fatalf("ACL 频道映射不正确: %#v", activeCampaign.AllowedChannels)
 	}
 

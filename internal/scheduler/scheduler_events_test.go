@@ -24,8 +24,8 @@ func TestHandleDropEventUpdatesProgressForWatchingDrop(t *testing.T) {
 
 	scheduler := newTestScheduler(t, testSchedulerOptions{})
 	scheduler.snapshot = snapshotFromCampaigns(campaign)
-	scheduler.channels = map[int64]domain.Channel{
-		9: {
+	trackChannels(scheduler,
+		domain.Channel{
 			ID:    9,
 			Login: "watching",
 			Stream: &domain.Stream{
@@ -34,7 +34,7 @@ func TestHandleDropEventUpdatesProgressForWatchingDrop(t *testing.T) {
 				DropsEnabled: true,
 			},
 		},
-	}
+	)
 	scheduler.watchingChannelID = 9
 
 	event := pubsub.Event{
@@ -135,8 +135,8 @@ func TestHandleDropClaimRestartsWatchingWhenCampaignStillEarnable(t *testing.T) 
 		},
 	})
 	scheduler.snapshot = snapshotFromCampaigns(campaign)
-	scheduler.channels = map[int64]domain.Channel{
-		9: {
+	trackChannels(scheduler,
+		domain.Channel{
 			ID:    9,
 			Login: "watching",
 			Stream: &domain.Stream{
@@ -145,7 +145,7 @@ func TestHandleDropClaimRestartsWatchingWhenCampaignStillEarnable(t *testing.T) 
 				DropsEnabled: true,
 			},
 		},
-	}
+	)
 	scheduler.watchingChannelID = 9
 
 	event := pubsub.Event{
@@ -210,8 +210,8 @@ func TestHandleDropClaimRequestsReloadWhenCampaignCannotContinue(t *testing.T) {
 		},
 	})
 	scheduler.snapshot = snapshotFromCampaigns(campaign)
-	scheduler.channels = map[int64]domain.Channel{
-		9: {
+	trackChannels(scheduler,
+		domain.Channel{
 			ID:    9,
 			Login: "watching",
 			Stream: &domain.Stream{
@@ -220,7 +220,7 @@ func TestHandleDropClaimRequestsReloadWhenCampaignCannotContinue(t *testing.T) {
 				DropsEnabled: true,
 			},
 		},
-	}
+	)
 	scheduler.watchingChannelID = 9
 
 	event := pubsub.Event{

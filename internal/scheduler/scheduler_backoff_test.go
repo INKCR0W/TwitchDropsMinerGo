@@ -222,7 +222,7 @@ func TestFailedDirectoryQueryIsRetriedDuringInventoryOutage(t *testing.T) {
 
 				// 库存刷新失败后，频道清理和拉取仍要执行
 				advanceClock(25 * time.Second)
-				channels := scheduler.Channels()
+				channels := scheduler.StatusSnapshot().Channels
 				if len(channels) != 1 || channels[0].ID != backupChannelID || scheduler.WatchingChannelID() != backupChannelID {
 					t.Fatalf("应清掉下播的频道并观看在播频道: watching=%d channels=%v", scheduler.WatchingChannelID(), channels)
 				}

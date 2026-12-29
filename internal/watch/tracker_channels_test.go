@@ -1,9 +1,13 @@
 package watch
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"reflect"
+	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"twitchdropsminergo/internal/domain"
@@ -12,73 +16,19 @@ import (
 
 func TestStaleSyncResultDoesNotOverwriteReaddedChannel(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		tracker, _ := newLiveChannelTracker(t)
+		startSlowQuery(t, tracker)
+		time.Sleep(time.Second)
+		tracker.RemoveChannel(1)
+		tracker.SetACLChannels([]domain.Channel{{ID: 1, Login: "new-streamer", DisplayName: "NewStreamer"}})
 
-	fetchStarted := make(chan struct{})
-	releaseFetch := make(chan struct{})
-	fakeGQL := &fakeGQLClient{
-		doFunc: func(ctx context.Context, operation gql.Operation) (gql.Response, error) {
-			if operation.OperationName != "VideoPlayerStreamInfoOverlayChannel" {
-				return gql.Response{Data: map[string]any{"channel": nil}}, nil
-			}
-			close(fetchStarted)
-			<-releaseFetch
-			return gql.Response{
-				Data: map[string]any{
-					"user": map[string]any{
-						"id":          "101",
-						"displayName": "OldStreamer",
-						"stream": map[string]any{
-							"id":           "654",
-							"viewersCount": 10,
-						},
-						"broadcastSettings": map[string]any{
-							"title": "Old Live",
-							"game": map[string]any{
-								"id":          "7",
-								"displayName": "Game",
-							},
-						},
-					},
-				},
-			}, nil
-		},
-	}
-
-	tracker := newTestTracker(t, testTrackerOptions{gqlClient: fakeGQL})
-	tracker.AddChannel(domain.Channel{ID: 101, Login: "old-streamer"})
-
-	syncDone := make(chan error, 1)
-	go func() {
-		_, err := tracker.SyncChannel(context.Background(), 101)
-		syncDone <- err
-	}()
-
-	select {
-	case <-fetchStarted:
-	case <-time.After(time.Second):
-		t.Fatal("SyncChannel 未开始")
-	}
-
-	tracker.RemoveChannel(101)
-	tracker.AddChannel(domain.Channel{ID: 101, Login: "new-streamer", DisplayName: "NewStreamer"})
-
-	close(releaseFetch)
-	select {
-	case err := <-syncDone:
-		if err != nil {
-			t.Fatalf("SyncChannel 返回错误: %v", err)
+		time.Sleep(singleQueryDuration)
+		synctest.Wait()
+		if channel, _ := tracker.Channel(1); channel.Online() || channel.DisplayName != "NewStreamer" {
+			t.Fatalf("加入之前开始的查询不应生效: %+v", channel)
 		}
-	case <-time.After(time.Second):
-		t.Fatal("SyncChannel 未结束")
-	}
-
-	channel, ok := tracker.Channel(101)
-	if !ok {
-		t.Fatal("重新添加的频道应仍被跟踪")
-	}
-	if channel.Online() || channel.DisplayName != "NewStreamer" {
-		t.Fatalf("旧 sync 不应覆盖重新添加的频道: %#v", channel)
-	}
+	})
 }
 
 func TestTrackerNotifiesChannelChangeHandler(t *testing.T) {
@@ -109,7 +59,7 @@ func TestTrackerNotifiesChannelChangeHandler(t *testing.T) {
 	}
 
 	tracker := newTestTracker(t, testTrackerOptions{gqlClient: fakeGQL})
-	tracker.AddChannel(domain.Channel{ID: 90, Login: "notify"})
+	addChannel(tracker, domain.Channel{ID: 90, Login: "notify"})
 
 	changes := make(chan struct {
 		before domain.Channel
@@ -141,19 +91,132 @@ func TestTrackerNotifiesChannelChangeHandler(t *testing.T) {
 	}
 }
 
-func waitForTrackedChannel(t *testing.T, tracker *Tracker, channelID int64, predicate func(domain.Channel) bool) domain.Channel {
-	t.Helper()
+func TestRecheckResultArrivingWithRemovalIsDropped(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var tracker *Tracker
+		tracker = newTestTracker(t, testTrackerOptions{gqlClient: &fakeGQLClient{
+			doFunc: func(context.Context, gql.Operation) (gql.Response, error) {
+				tracker.RemoveChannel(1)
+				return gql.Response{Data: map[string]any{"user": map[string]any{"stream": nil}}}, nil
+			},
+		}})
+		addChannel(tracker, domain.Channel{ID: 1, Login: "one"})
+		goOnline(t, tracker)
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		channel, ok := tracker.Channel(channelID)
-		if ok && predicate(channel) {
-			return channel
+		time.Sleep(DefaultOnlineDelay)
+		synctest.Wait()
+		if channel, ok := tracker.Channel(1); ok {
+			t.Fatalf("移除的频道不应再出现: %+v", channel)
 		}
-		time.Sleep(10 * time.Millisecond)
+	})
+}
+
+func TestDirectoryKeepsOfferedCampaignsOfRestrictedChannel(t *testing.T) {
+	t.Parallel()
+
+	const knownBroadcast, knownGame = 100, 7
+	for name, test := range map[string]struct {
+		restricted          bool
+		broadcastID, gameID int64
+		wantKept            bool
+	}{
+		"限定频道仍在同一场直播": {restricted: true, broadcastID: knownBroadcast, gameID: knownGame, wantKept: true},
+		"限定频道换了一场直播":  {restricted: true, broadcastID: 200, gameID: knownGame},
+		"限定频道换了游戏":    {restricted: true, broadcastID: knownBroadcast, gameID: 8},
+		"普通频道仍在同一场直播": {broadcastID: knownBroadcast, gameID: knownGame},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tracker := newTestTracker(t, testTrackerOptions{})
+			addChannel(tracker, domain.Channel{ID: 1, Login: "one", DisplayName: "Old", Stream: &domain.Stream{
+				BroadcastID: knownBroadcast, Game: &domain.Game{ID: knownGame}, OfferedCampaignIDs: []string{"campaign-1"},
+			}})
+			if test.restricted {
+				tracker.SetACLChannels([]domain.Channel{{ID: 1, Login: "one"}})
+			}
+			listed := &domain.Stream{BroadcastID: test.broadcastID, Game: &domain.Game{ID: test.gameID}, Viewers: 5}
+			addChannel(tracker, domain.Channel{ID: 1, Login: "one", DisplayName: "New", Stream: listed})
+
+			channel, _ := tracker.Channel(1)
+			if channel.DisplayName != "New" || channel.Stream.Viewers != 5 {
+				t.Fatalf("应按目录更新频道: %+v", channel)
+			}
+			if slices.Contains(channel.Stream.OfferedCampaignIDs, "campaign-1") != test.wantKept {
+				t.Fatalf("目录没有说明的可推进活动处理不正确: %+v", channel.Stream)
+			}
+			if listed.OfferedCampaignIDs != nil {
+				t.Fatalf("不应修改调用方的数据: %+v", listed)
+			}
+		})
+	}
+}
+
+func TestOnlyFilteredDirectoryConfirmsDrops(t *testing.T) {
+	t.Parallel()
+
+	list := func(tracker *Tracker, broadcastID int64, dropsEnabled bool, startedAt time.Time) {
+		tracker.AddChannel(domain.Channel{ID: 1, Login: "live", Stream: &domain.Stream{BroadcastID: broadcastID, DropsEnabled: dropsEnabled}}, startedAt)
+	}
+	for name, test := range map[string]struct {
+		listings func(*Tracker)
+		want     bool
+	}{
+		"没有被列出过":       {listings: func(*Tracker) {}},
+		"只有不过滤的目录列出":   {listings: func(tracker *Tracker) { list(tracker, 10, false, time.Now()) }},
+		"过滤的目录列出":      {listings: func(tracker *Tracker) { list(tracker, 10, true, time.Now()) }, want: true},
+		"上一场直播时被列出":    {listings: func(tracker *Tracker) { list(tracker, 9, true, time.Now()) }, want: true},
+		"列出它的目录查询已经过时": {listings: func(tracker *Tracker) { list(tracker, 10, true, time.Now().Add(-time.Second)) }, want: true},
+		"两种目录都列出": {listings: func(tracker *Tracker) {
+			list(tracker, 10, true, time.Now())
+			list(tracker, 10, false, time.Now())
+		}, want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				tracker, _ := newLiveChannelTracker(t)
+				test.listings(tracker)
+				syncLiveChannel(t, tracker)
+				if channel, _ := tracker.Channel(1); channel.Stream.DropsEnabled != test.want {
+					t.Fatalf("掉宝开关不匹配: got=%t want=%t", channel.Stream.DropsEnabled, test.want)
+				}
+			})
+		})
+	}
+}
+
+func TestSetACLChannelsReplacesRestrictedChannels(t *testing.T) {
+	t.Parallel()
+
+	tracker := newTestTracker(t, testTrackerOptions{})
+	listed := domain.Channel{ID: 1, Login: "one", Stream: &domain.Stream{BroadcastID: 10}}
+	addChannel(tracker, listed)
+	assertChannels := func(want ...domain.Channel) {
+		t.Helper()
+		if channels := tracker.Channels(); !reflect.DeepEqual(channels, want) {
+			t.Fatalf("频道不匹配: got=%+v want=%+v", channels, want)
+		}
 	}
 
-	channel, _ := tracker.Channel(channelID)
-	t.Fatalf("等待频道状态超时: %#v", channel)
-	return domain.Channel{}
+	tracker.SetACLChannels([]domain.Channel{{ID: 2, Login: "two", DisplayName: "Two"}, {ID: 1, Login: "one"}})
+	addChannel(tracker, listed)
+	restricted := listed
+	restricted.ACLBased = true
+	assertChannels(restricted, domain.Channel{ID: 2, Login: "two", DisplayName: "Two", ACLBased: true})
+
+	tracker.SetACLChannels([]domain.Channel{{ID: 2, Login: "renamed"}})
+	assertChannels(listed, domain.Channel{ID: 2, Login: "renamed", DisplayName: "Two", ACLBased: true})
+}
+
+func TestChannelsAreSortedByID(t *testing.T) {
+	t.Parallel()
+
+	tracker := newTestTracker(t, testTrackerOptions{})
+	for id := range int64(20) {
+		addChannel(tracker, domain.Channel{ID: 20 - id, Login: "channel"})
+	}
+	if channels := tracker.Channels(); len(channels) != 20 || !slices.IsSortedFunc(channels, func(a, b domain.Channel) int { return cmp.Compare(a.ID, b.ID) }) {
+		t.Fatalf("频道应按 ID 排序: %+v", channels)
+	}
 }

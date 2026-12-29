@@ -6,8 +6,8 @@ func TestChannelHelpersReflectStreamState(t *testing.T) {
 	t.Parallel()
 
 	channel := &Channel{ID: 1, Login: "streamer", DisplayName: "Streamer"}
-	if !channel.Offline() {
-		t.Fatal("无流且无 pending 状态时应判定为 offline")
+	if channel.Online() {
+		t.Fatal("无流时不应判定为 online")
 	}
 	if channel.PendingOnline() {
 		t.Fatal("默认不应为 pending 状态")

@@ -21,7 +21,7 @@ func runClaimScheduler(t *testing.T, backend *claimBackend) (*Scheduler, *logBuf
 	scheduler := newTestScheduler(t, testSchedulerOptions{
 		logger:    logs.logger(),
 		refresher: backend,
-		gqlClient: backend,
+		gqlClient: &fakeGQLClient{doFunc: backend.Do},
 		now:       time.Now,
 	})
 	return startScheduler(t, scheduler), logs
@@ -273,7 +273,7 @@ func TestPushedDropClaimReturnsWhenRequestStalls(t *testing.T) {
 				})
 				startedAt := time.Now()
 				scheduler.snapshot = snapshotFromCampaigns(mustCampaign(t, campaignSpec(startedAt, "campaign-claim", domain.Game{ID: 1, Name: "Rust"}, startedAt.Add(-time.Hour), startedAt.Add(time.Hour), nil)))
-				scheduler.channels = map[int64]domain.Channel{9: {ID: 9, Login: "watching"}}
+				trackChannels(scheduler, domain.Channel{ID: 9, Login: "watching"})
 				scheduler.watchingChannelID = 9
 
 				err := pushDropClaim(t, scheduler)

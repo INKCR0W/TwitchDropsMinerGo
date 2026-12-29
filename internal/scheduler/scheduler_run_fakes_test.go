@@ -178,8 +178,6 @@ func (b *pipelineBackend) watchedMinutes() int {
 
 func (b *pipelineBackend) Do(ctx context.Context, operation gql.Operation) (gql.Response, error) {
 	switch operation.OperationName {
-	case "DirectoryPage_Game":
-		return b.listChannels(ctx)
 	case "DropCurrentSessionContext":
 		return gql.Response{Data: map[string]any{"currentUser": map[string]any{"dropCurrentSession": map[string]any{
 			"dropID":                "campaign-watch-drop",
@@ -196,14 +194,15 @@ func (b *pipelineBackend) Do(ctx context.Context, operation gql.Operation) (gql.
 	}
 }
 
-func (b *pipelineBackend) listChannels(ctx context.Context) (gql.Response, error) {
+// DoBatch 只用来查 Rust 的频道目录
+func (b *pipelineBackend) DoBatch(ctx context.Context, _ []gql.Operation) ([]gql.BatchResult, error) {
 	b.record(&b.directoryQueries)
 	failing := b.directoryOutage.activeAt(b.elapsed())
 	if err := sleepContext(ctx, b.directoryDelay); err != nil {
-		return gql.Response{}, err
+		return nil, err
 	}
 	if failing {
-		return gql.Response{}, errOutage
+		return nil, errOutage
 	}
 
 	b.mu.Lock()
@@ -221,5 +220,5 @@ func (b *pipelineBackend) listChannels(ctx context.Context) (gql.Response, error
 			"broadcaster":  map[string]any{"id": id, "login": id, "displayName": id},
 		}})
 	}
-	return gql.Response{Data: map[string]any{"game": map[string]any{"streams": map[string]any{"edges": edges}}}}, nil
+	return []gql.BatchResult{{Response: gql.Response{Data: map[string]any{"game": map[string]any{"streams": map[string]any{"edges": edges}}}}}}, nil
 }

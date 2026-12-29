@@ -56,7 +56,7 @@ func TestSyncChannelUpdatesDisplayNameAndOfferedCampaigns(t *testing.T) {
 
 	tracker := newTestTracker(t, testTrackerOptions{gqlClient: fakeGQL})
 
-	tracker.AddChannel(domain.Channel{ID: 100, Login: "streamer"})
+	addChannel(tracker, domain.Channel{ID: 100, Login: "streamer"})
 
 	online, err := tracker.SyncChannel(context.Background(), 100)
 	if err != nil {
@@ -153,8 +153,8 @@ func TestSyncChannelsUsesBatchAndHandlesOfflineChannels(t *testing.T) {
 
 	tracker := newTestTracker(t, testTrackerOptions{gqlClient: fakeGQL})
 
-	tracker.AddChannel(domain.Channel{ID: 1, Login: "one"})
-	tracker.AddChannel(domain.Channel{ID: 2, Login: "two"})
+	addChannel(tracker, domain.Channel{ID: 1, Login: "one"})
+	addChannel(tracker, domain.Channel{ID: 2, Login: "two"})
 
 	if err := tracker.SyncChannels(context.Background(), 1, 2); err != nil {
 		t.Fatalf("SyncChannels 返回错误: %v", err)
@@ -200,7 +200,7 @@ func TestSyncChannelsRejectsExtraBatchResponses(t *testing.T) {
 	}
 
 	tracker := newTestTracker(t, testTrackerOptions{gqlClient: fakeGQL})
-	tracker.AddChannel(domain.Channel{ID: 1, Login: "one"})
+	addChannel(tracker, domain.Channel{ID: 1, Login: "one"})
 
 	err := tracker.SyncChannels(context.Background(), 1)
 	if err == nil {

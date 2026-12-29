@@ -41,14 +41,14 @@ func TestChannelGameChangeRespectsSpecialCampaignFilters(t *testing.T) {
 			before := domain.Channel{ID: 9, Login: "watching", Stream: &domain.Stream{Game: &game, DropsEnabled: true, OfferedCampaignIDs: []string{"normal", "special"}}}
 			after := before
 			after.Stream = &domain.Stream{Game: &other, OfferedCampaignIDs: []string{"special"}}
-			s.channels = map[int64]domain.Channel{9: before}
+			trackChannels(s, before)
 			s.watchingChannelID = 9
 			if mode == "excluded" || mode == "priority-only" {
 				if active := s.ActiveCampaign(&before); active == nil || active.ID != "normal" {
 					t.Fatal("mixed channel should select the allowed normal campaign")
 				}
 			}
-			s.onChannelChange(before, after)
+			s.tracker.(*fakeTracker).applyChannel(after)
 			next := s.handleChannelSwitch()
 			active := s.ActiveCampaign(&after)
 			if mode == "allowed" || mode == "allowed-priority" {

@@ -43,8 +43,6 @@ type Options struct {
 	AuthState   AuthState
 	OnlineDelay time.Duration
 	BatchSize   int
-	Clock       func() time.Time
-	Sleep       func(context.Context, time.Duration) error
 	Logger      *slog.Logger
 }
 
@@ -55,15 +53,13 @@ type Tracker struct {
 	logger      *slog.Logger
 	onlineDelay time.Duration
 	batchSize   int
-	now         func() time.Time
-	sleep       func(context.Context, time.Duration) error
 
 	ctx    context.Context
 	cancel context.CancelFunc
 
 	mu       sync.Mutex
 	channels map[int64]*trackedChannel
-	sequence uint64
+	removed  map[int64]time.Time // 已移除的频道还没到的 trustFrom，重新加入时沿用
 	onChange func(before, after domain.Channel)
 	wg       sync.WaitGroup
 }
@@ -72,36 +68,53 @@ type trackedChannel struct {
 	playbackURL         string
 	playbackBroadcastID int64
 	channel             *domain.Channel
-	updatedSeq          uint64 // 当前状态对应的时刻，更早开始的查询不能覆盖它
-	eventSeq            uint64 // 最近一次需要复核的事件，更晚开始的查询成功后就不用再复核
-	pendingCancel       context.CancelFunc
+	trustFrom           time.Time // 决定采不采信：更早开始的查询不用，由被采信的查询和下播推后
+	settledFrom         time.Time // 决定复核完没完：更早开始的查询照用但不结束复核，由开播和设置变化推后
+	dropsListed         bool      // 按掉宝过滤的目录列出过它，其他查询都不说明掉宝开关
+	cancelRecheck       context.CancelFunc
 }
 
 func (c *trackedChannel) stopRecheck() {
-	if c.pendingCancel == nil {
+	if c.cancelRecheck == nil {
 		return
 	}
-	c.pendingCancel()
-	c.pendingCancel = nil
+	c.cancelRecheck()
+	c.cancelRecheck = nil
 	c.channel.PendingStream = false
 }
 
-// channelSpec 描述一次查询，StartSeq 用来判断它和状态更新、事件的先后
+// apply 写入 startedAt 开始的查询的结果，不采信时什么都不改
+func (c *trackedChannel) apply(startedAt time.Time, fetched fetchedChannel) {
+	if startedAt.Before(c.trustFrom) {
+		return
+	}
+	c.trustFrom = startedAt
+	if !startedAt.Before(c.settledFrom) {
+		c.stopRecheck()
+	}
+	if fetched.DisplayName != "" {
+		c.channel.DisplayName = fetched.DisplayName
+	}
+	c.channel.Stream = cloneStream(fetched.Stream)
+	if c.channel.Stream != nil {
+		c.channel.Stream.DropsEnabled = c.dropsListed
+	}
+}
+
+// channelSpec 描述此刻开始的一次查询
 type channelSpec struct {
 	ID          int64
 	Login       string
 	DisplayName string
-	ACLBased    bool
-	StartSeq    uint64
+	StartedAt   time.Time
 }
 
-func (t *Tracker) startQueryLocked(tracked *trackedChannel) channelSpec {
+func (c *trackedChannel) startQuery() channelSpec {
 	return channelSpec{
-		ID:          tracked.channel.ID,
-		Login:       tracked.channel.Login,
-		DisplayName: tracked.channel.DisplayName,
-		ACLBased:    tracked.channel.ACLBased,
-		StartSeq:    t.nextSequenceLocked(),
+		ID:          c.channel.ID,
+		Login:       c.channel.Login,
+		DisplayName: c.channel.DisplayName,
+		StartedAt:   time.Now(),
 	}
 }
 
@@ -141,16 +154,6 @@ func NewTracker(options Options) (*Tracker, error) {
 		batchSize = defaultBatchSize
 	}
 
-	now := options.Clock
-	if now == nil {
-		now = time.Now
-	}
-
-	sleep := options.Sleep
-	if sleep == nil {
-		sleep = sleepContext
-	}
-
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Tracker{
 		gqlClient:   options.GQLClient,
@@ -159,18 +162,11 @@ func NewTracker(options Options) (*Tracker, error) {
 		logger:      logger,
 		onlineDelay: onlineDelay,
 		batchSize:   batchSize,
-		now:         now,
-		sleep:       sleep,
 		ctx:         ctx,
 		cancel:      cancel,
 		channels:    make(map[int64]*trackedChannel),
+		removed:     make(map[int64]time.Time),
 	}, nil
-}
-
-// nextSequenceLocked 给查询开始、事件到达和状态更新排出统一的先后顺序
-func (t *Tracker) nextSequenceLocked() uint64 {
-	t.sequence++
-	return t.sequence
 }
 
 func (t *Tracker) Close(ctx context.Context) error {

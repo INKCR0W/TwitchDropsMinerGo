@@ -1,6 +1,7 @@
 package app
 
 import (
+	"reflect"
 	"time"
 
 	"twitchdropsminergo/internal/config"
@@ -25,7 +26,6 @@ type ScheduleStatus struct {
 	WantedGames            []GameStatus    `json:"wanted_games,omitempty"`
 	WatchingChannelID      int64           `json:"watching_channel_id,omitempty"`
 	SelectedChannelID      int64           `json:"selected_channel_id,omitempty"`
-	FullCleanup            bool            `json:"full_cleanup"`
 	LastProgressAt         time.Time       `json:"last_progress_at,omitempty"`
 	LastError              string          `json:"last_error,omitempty"`
 	ErrorSince             time.Time       `json:"error_since,omitempty"`
@@ -111,6 +111,28 @@ func (o Observation) normalized(fallback config.Settings) Observation {
 	normalized.Settings = settings.Sanitized()
 	normalized.Schedule = normalized.Schedule.clone()
 	return normalized
+}
+
+func runtimeStateEqual(current RuntimeState, next RuntimeState) bool {
+	return reflect.DeepEqual(normalizeStateForComparison(current), normalizeStateForComparison(next))
+}
+
+func normalizeStateForComparison(state RuntimeState) RuntimeState {
+	// 观众数几乎每秒都在变，随其他变化或每分钟的心跳一起落盘
+	state.Schedule = state.Schedule.clone()
+	for _, channel := range state.Schedule.Channels {
+		if channel.Stream != nil {
+			channel.Stream.Viewers = 0
+		}
+	}
+	// UTC 统一时区并去掉 monotonic 信息，让相等性只取决于时刻
+	state.LastStartedAt = state.LastStartedAt.UTC()
+	state.LastStoppedAt = state.LastStoppedAt.UTC()
+	state.UpdatedAt = time.Time{}
+	state.HeartbeatAt = state.HeartbeatAt.UTC()
+	state.Schedule.LastProgressAt = state.Schedule.LastProgressAt.UTC()
+	state.Schedule.ErrorSince = state.Schedule.ErrorSince.UTC()
+	return state
 }
 
 func (s RuntimeState) clone() RuntimeState {

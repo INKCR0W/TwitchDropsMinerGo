@@ -3,7 +3,6 @@ package scheduler
 import (
 	"context"
 	"math"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -87,34 +86,6 @@ func gameName(game domain.Game) string {
 		return strconv.FormatInt(game.ID, 10)
 	}
 	return ""
-}
-
-func uniqueInt64s(values []int64) []int64 {
-	if len(values) == 0 {
-		return nil
-	}
-
-	seen := make(map[int64]struct{}, len(values))
-	unique := make([]int64, 0, len(values))
-	for _, value := range values {
-		if value <= 0 {
-			continue
-		}
-		if _, exists := seen[value]; exists {
-			continue
-		}
-		seen[value] = struct{}{}
-		unique = append(unique, value)
-	}
-	sort.Slice(unique, func(i, j int) bool { return unique[i] < unique[j] })
-	return unique
-}
-
-func min(left int, right int) int {
-	if left < right {
-		return left
-	}
-	return right
 }
 
 func sleepContext(ctx context.Context, delay time.Duration) error {

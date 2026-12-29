@@ -2,70 +2,40 @@ package scheduler
 
 import (
 	"testing"
-	"time"
 
 	"twitchdropsminergo/internal/domain"
 )
 
-func TestHandleChannelsCleanupRemovesOfflineAndUnwantedNonACLChannels(t *testing.T) {
+func TestHandleChannelsCleanupRemovesChannelsPlayingOtherGames(t *testing.T) {
 	t.Parallel()
 
-	now := testTime()
 	wanted := domain.Game{ID: 1, Name: "Wanted"}
 	other := domain.Game{ID: 2, Name: "Other"}
 
 	scheduler := newTestScheduler(t, testSchedulerOptions{})
 	scheduler.wantedGames = []domain.Game{wanted}
-	scheduler.channels = map[int64]domain.Channel{
-		1: {ID: 1, Login: "offline"},
-		2: {
-			ID:    2,
-			Login: "other",
-			Stream: &domain.Stream{
-				BroadcastID:  22,
-				Game:         &other,
-				DropsEnabled: true,
-			},
-		},
-		3: {
-			ID:       3,
-			Login:    "acl",
-			ACLBased: true,
-			Stream: &domain.Stream{
-				BroadcastID:  33,
-				Game:         &other,
-				DropsEnabled: true,
-			},
-		},
-		4: {
-			ID:    4,
-			Login: "wanted",
-			Stream: &domain.Stream{
-				BroadcastID:  44,
-				Game:         &wanted,
-				DropsEnabled: true,
-			},
-		},
-	}
-	scheduler.snapshot = snapshotFromCampaigns(
-		mustCampaign(t, campaignSpec(now, "campaign-wanted", wanted, now.Add(-time.Hour), now.Add(time.Hour), nil)),
+	trackChannels(scheduler,
+		domain.Channel{ID: 1, Login: "offline"},
+		domain.Channel{ID: 2, Login: "other", Stream: &domain.Stream{Game: &other}},
+		domain.Channel{ID: 3, Login: "acl", ACLBased: true, Stream: &domain.Stream{Game: &other}},
+		domain.Channel{ID: 4, Login: "wanted", Stream: &domain.Stream{Game: &wanted}},
 	)
 
-	next := scheduler.handleChannelsCleanup()
-
-	if _, ok := scheduler.channels[1]; ok {
-		t.Fatal("离线非 ACL 频道应被清理")
-	}
-	if _, ok := scheduler.channels[2]; ok {
-		t.Fatal("不再想看的非 ACL 频道应被清理")
-	}
-	if _, ok := scheduler.channels[3]; !ok {
-		t.Fatal("ACL 频道不应在增量 cleanup 中被移除")
-	}
-	if _, ok := scheduler.channels[4]; !ok {
-		t.Fatal("仍然可看的频道不应被移除")
-	}
-	if next != StateChannelsFetch {
+	if next := scheduler.handleChannelsCleanup(); next != StateChannelsFetch {
 		t.Fatalf("cleanup 后应进入 CHANNELS_FETCH: %s", next)
+	}
+	for channelID, want := range map[int64]bool{1: true, 2: false, 3: true, 4: true} {
+		if _, kept := scheduler.tracker.Channel(channelID); kept != want {
+			t.Fatalf("频道 %d 是否保留不匹配: got=%t want=%t", channelID, kept, want)
+		}
+	}
+
+	scheduler.wantedGames = nil
+	scheduler.watchingChannelID, scheduler.selectedChannelID = 4, 3
+	if next := scheduler.handleChannelsCleanup(); next != StateIdle {
+		t.Fatalf("没有目标游戏时应进入 IDLE: %s", next)
+	}
+	if status := scheduler.StatusSnapshot(); len(status.Channels) != 0 || status.WatchingChannelID != 0 || status.SelectedChannelID != 0 {
+		t.Fatalf("没有目标游戏时应移除全部频道: %+v", status)
 	}
 }

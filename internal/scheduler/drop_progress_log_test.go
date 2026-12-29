@@ -99,7 +99,7 @@ func TestProgressAnnouncementsResetOnChannelSwitch(t *testing.T) {
 	logs := &logBuffer{}
 	scheduler := newProgressLogScheduler(t, logs, campaign, game)
 	channel := progressLogChannel(9, game)
-	scheduler.channels[10] = progressLogChannel(10, game)
+	trackChannels(scheduler, progressLogChannel(10, game))
 
 	scheduler.applyDropProgress(now, &channel, "drop-a", 1)
 	scheduler.watch(10)

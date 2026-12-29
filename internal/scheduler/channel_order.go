@@ -7,12 +7,6 @@ import (
 	"twitchdropsminergo/internal/domain"
 )
 
-func (s *Scheduler) sortGamesByPriority(games []domain.Game, wantedGames []domain.Game) {
-	sort.Slice(games, func(i, j int) bool {
-		return s.priorityIndexByGame(games[i], wantedGames) < s.priorityIndexByGame(games[j], wantedGames)
-	})
-}
-
 func (s *Scheduler) sortChannelsByPriority(channels []domain.Channel, wantedGames []domain.Game) {
 	sort.SliceStable(channels, func(i, j int) bool {
 		return viewerSortKey(channels[i]) > viewerSortKey(channels[j])
@@ -47,7 +41,7 @@ func (s *Scheduler) priorityIndexByGame(game domain.Game, wantedGames []domain.G
 }
 
 func (s *Scheduler) channelsSliceSortedByPriority() []domain.Channel {
-	channels := s.Channels()
+	channels := s.tracker.Channels()
 	s.sortChannelsByPriority(channels, s.WantedGames())
 	return channels
 }

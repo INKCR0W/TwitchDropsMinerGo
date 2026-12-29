@@ -20,8 +20,8 @@ func TestHandleChannelSwitchHonorsSelectionAndPriority(t *testing.T) {
 		mustCampaign(t, campaignSpec(now, "campaign-a", gameA, now.Add(-time.Hour), now.Add(time.Hour), nil)),
 		mustCampaign(t, campaignSpec(now, "campaign-b", gameB, now.Add(-time.Hour), now.Add(time.Hour), nil)),
 	)
-	scheduler.channels = map[int64]domain.Channel{
-		10: {
+	trackChannels(scheduler,
+		domain.Channel{
 			ID:    10,
 			Login: "b",
 			Stream: &domain.Stream{
@@ -30,7 +30,7 @@ func TestHandleChannelSwitchHonorsSelectionAndPriority(t *testing.T) {
 				DropsEnabled: true,
 			},
 		},
-		20: {
+		domain.Channel{
 			ID:    20,
 			Login: "a",
 			Stream: &domain.Stream{
@@ -39,14 +39,14 @@ func TestHandleChannelSwitchHonorsSelectionAndPriority(t *testing.T) {
 				DropsEnabled: true,
 			},
 		},
-	}
+	)
 
 	scheduler.SelectChannel(10)
 	if selected := scheduler.selectedChannel(); selected != 10 {
 		t.Fatalf("selected channel 未写入: %d", selected)
 	}
-	if !scheduler.canWatch(scheduler.channels[10]) {
-		t.Fatalf("手选频道应可观看: %#v", scheduler.channels[10])
+	if !scheduler.canWatch(trackedChannel(scheduler, 10)) {
+		t.Fatalf("手选频道应可观看: %#v", trackedChannel(scheduler, 10))
 	}
 	scheduler.handleChannelSwitch()
 	if got := scheduler.WatchingChannelID(); got != 10 {
@@ -57,6 +57,13 @@ func TestHandleChannelSwitchHonorsSelectionAndPriority(t *testing.T) {
 	scheduler.handleChannelSwitch()
 	if got := scheduler.WatchingChannelID(); got != 20 {
 		t.Fatalf("高优先级游戏频道应接管观看: %d", got)
+	}
+
+	trackChannels(scheduler, domain.Channel{ID: 30, Login: "offline"})
+	scheduler.SelectChannel(30)
+	scheduler.handleChannelSwitch()
+	if got := scheduler.WatchingChannelID(); got != 20 {
+		t.Fatalf("手选频道没有开播时应继续观看原频道: %d", got)
 	}
 }
 
@@ -77,10 +84,10 @@ func TestHandleChannelSwitchLogsNoWatchableAndGoesIdle(t *testing.T) {
 		mustCampaign(t, campaignSpec(now, "campaign-acl", game, now.Add(-time.Hour), now.Add(time.Hour), nil)),
 	)
 	// All channels are offline — no Stream set.
-	scheduler.channels = map[int64]domain.Channel{
-		10: {ID: 10, Login: "offline-a", ACLBased: true},
-		20: {ID: 20, Login: "offline-b", ACLBased: true},
-	}
+	trackChannels(scheduler,
+		domain.Channel{ID: 10, Login: "offline-a", ACLBased: true},
+		domain.Channel{ID: 20, Login: "offline-b", ACLBased: true},
+	)
 
 	if next := scheduler.handleChannelSwitch(); next != StateIdle {
 		t.Fatalf("无可观看频道时应进入 IDLE: %s", next)
@@ -104,8 +111,8 @@ func TestHandleChannelSwitchLeavesInvalidatedWatchingChannel(t *testing.T) {
 	scheduler.snapshot = snapshotFromCampaigns(
 		mustCampaign(t, campaignSpec(now, "campaign", game, now.Add(-time.Hour), now.Add(time.Hour), nil)),
 	)
-	scheduler.channels = map[int64]domain.Channel{
-		10: {
+	trackChannels(scheduler,
+		domain.Channel{
 			ID:    10,
 			Login: "invalidated",
 			Stream: &domain.Stream{
@@ -114,7 +121,7 @@ func TestHandleChannelSwitchLeavesInvalidatedWatchingChannel(t *testing.T) {
 				DropsEnabled: false,
 			},
 		},
-		20: {
+		domain.Channel{
 			ID:    20,
 			Login: "healthy",
 			Stream: &domain.Stream{
@@ -123,13 +130,13 @@ func TestHandleChannelSwitchLeavesInvalidatedWatchingChannel(t *testing.T) {
 				DropsEnabled: true,
 			},
 		},
-	}
+	)
 	scheduler.watchingChannelID = 10
 
-	if scheduler.canWatch(scheduler.channels[10]) {
+	if scheduler.canWatch(trackedChannel(scheduler, 10)) {
 		t.Fatal("前置条件不成立: 频道 10 应已不可观看")
 	}
-	if !scheduler.canWatch(scheduler.channels[20]) {
+	if !scheduler.canWatch(trackedChannel(scheduler, 20)) {
 		t.Fatal("前置条件不成立: 频道 20 应可观看")
 	}
 
@@ -154,8 +161,8 @@ func TestHandleChannelSwitchIdlesWhenInvalidatedChannelHasNoReplacement(t *testi
 	scheduler.snapshot = snapshotFromCampaigns(
 		mustCampaign(t, campaignSpec(now, "campaign", game, now.Add(-time.Hour), now.Add(time.Hour), nil)),
 	)
-	scheduler.channels = map[int64]domain.Channel{
-		10: {
+	trackChannels(scheduler,
+		domain.Channel{
 			ID:    10,
 			Login: "invalidated",
 			Stream: &domain.Stream{
@@ -164,7 +171,7 @@ func TestHandleChannelSwitchIdlesWhenInvalidatedChannelHasNoReplacement(t *testi
 				DropsEnabled: false,
 			},
 		},
-	}
+	)
 	scheduler.watchingChannelID = 10
 
 	if next := scheduler.handleChannelSwitch(); next != StateIdle {

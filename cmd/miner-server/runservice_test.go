@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -198,8 +199,8 @@ func TestRunServiceStopsWhileTrackerValidationStalls(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tracker.AddChannel(domain.Channel{ID: 1, Login: "channel"})
-	if err := tracker.CheckOnline(1); err != nil {
+	tracker.AddChannel(domain.Channel{ID: 1, Login: "channel"}, time.Now())
+	if err := tracker.ProcessStreamState(t.Context(), 1, json.RawMessage(`{"type":"stream-up"}`)); err != nil {
 		t.Fatal(err)
 	}
 	f.waitForStalledValidation(t)

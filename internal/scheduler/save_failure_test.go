@@ -69,7 +69,7 @@ func TestFinishedBadgeCampaignYieldsToNextGameWhileSavesFail(t *testing.T) {
 	t.Cleanup(s.cancelMaintenance)
 	refreshInventory(t, s)
 	badges := specialEventsChannel(1)
-	s.channels = map[int64]domain.Channel{1: badges, 2: progressLogChannel(2, next)}
+	trackChannels(s, badges, progressLogChannel(2, next))
 	if !s.applyDropProgress(now, &badges, "diamond", 720) {
 		t.Fatal("服务器回报的进度应被接受")
 	}
