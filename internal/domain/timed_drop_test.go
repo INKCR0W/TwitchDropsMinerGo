@@ -31,7 +31,7 @@ func TestTimedDropCanEarnRespectsPreconditionsACLAndGame(t *testing.T) {
 				RequiredMinutes: 30,
 				IsClaimed:       true,
 				Benefits: []Benefit{
-					{ID: "benefit-1", Name: "Reward 1", Type: BenefitTypeDirectEntitlement},
+					{ID: "benefit-1", Type: BenefitTypeDirectEntitlement},
 				},
 			},
 			{
@@ -42,7 +42,7 @@ func TestTimedDropCanEarnRespectsPreconditionsACLAndGame(t *testing.T) {
 				RequiredMinutes:     45,
 				PreconditionDropIDs: []string{"drop-1"},
 				Benefits: []Benefit{
-					{ID: "benefit-2", Name: "Reward 2", Type: BenefitTypeDirectEntitlement},
+					{ID: "benefit-2", Type: BenefitTypeDirectEntitlement},
 				},
 			},
 		},
@@ -118,7 +118,7 @@ func TestTimedDropRemainingAndAvailabilityIncludePreconditions(t *testing.T) {
 				RequiredMinutes:    30,
 				RealCurrentMinutes: 10,
 				Benefits: []Benefit{
-					{ID: "benefit-1", Name: "Reward 1", Type: BenefitTypeDirectEntitlement},
+					{ID: "benefit-1", Type: BenefitTypeDirectEntitlement},
 				},
 			},
 			{
@@ -130,7 +130,7 @@ func TestTimedDropRemainingAndAvailabilityIncludePreconditions(t *testing.T) {
 				RealCurrentMinutes:  3,
 				PreconditionDropIDs: []string{"drop-1"},
 				Benefits: []Benefit{
-					{ID: "benefit-2", Name: "Reward 2", Type: BenefitTypeDirectEntitlement},
+					{ID: "benefit-2", Type: BenefitTypeDirectEntitlement},
 				},
 			},
 		},
@@ -175,7 +175,7 @@ func TestTimedDropFullProgressIsNotEarnable(t *testing.T) {
 				RequiredMinutes:    30,
 				RealCurrentMinutes: 30,
 				Benefits: []Benefit{
-					{ID: "benefit-full", Name: "Full", Type: BenefitTypeDirectEntitlement},
+					{ID: "benefit-full", Type: BenefitTypeDirectEntitlement},
 				},
 			},
 		},
@@ -230,7 +230,7 @@ func TestTimedDropMutationHelpers(t *testing.T) {
 				EndsAt:          now.Add(time.Hour),
 				RequiredMinutes: 10,
 				Benefits: []Benefit{
-					{ID: "benefit-mutate", Name: "Reward", Type: BenefitTypeDirectEntitlement},
+					{ID: "benefit-mutate", Type: BenefitTypeDirectEntitlement},
 				},
 			},
 		},
@@ -265,10 +265,7 @@ func TestTimedDropMutationHelpers(t *testing.T) {
 		t.Fatalf("补分钟未生效: %d", drop.ExtraCurrentMinutes)
 	}
 
-	drop.MarkClaimable(drop.GenerateClaimID(42))
-	if drop.ClaimID != "42#campaign-mutate#drop-mutate" {
-		t.Fatalf("claim id 生成不匹配: %q", drop.ClaimID)
-	}
+	drop.MarkClaimable("claim-mutate")
 	if !drop.MarkClaimed() {
 		t.Fatal("标记领取应返回 true")
 	}

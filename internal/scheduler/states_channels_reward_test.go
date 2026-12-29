@@ -87,7 +87,7 @@ func TestHandleChannelsFetchUsesUnfilteredDirectoryForRewardCampaign(t *testing.
 					EndsAt:          now.Add(time.Hour),
 					RequiredMinutes: 5,
 					Benefits: []domain.Benefit{
-						{ID: "8659c1c1-5926-11f1-a66f-0a58a9feac02", Name: "Builder Cape", Type: domain.BenefitTypeDirectEntitlement},
+						{ID: "8659c1c1-5926-11f1-a66f-0a58a9feac02", Type: domain.BenefitTypeDirectEntitlement},
 					},
 				},
 			},
@@ -184,7 +184,7 @@ func TestHandleChannelsFetchPreservesDropsEnabledWhenRewardDirectoryDuplicatesNo
 					EndsAt:          now.Add(time.Hour),
 					RequiredMinutes: 5,
 					Benefits: []domain.Benefit{
-						{ID: "8659c1c1-5926-11f1-a66f-0a58a9feac02", Name: "Builder Cape", Type: domain.BenefitTypeDirectEntitlement},
+						{ID: "8659c1c1-5926-11f1-a66f-0a58a9feac02", Type: domain.BenefitTypeDirectEntitlement},
 					},
 				},
 			},

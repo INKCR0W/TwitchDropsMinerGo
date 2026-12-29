@@ -189,12 +189,3 @@ func MustLookup(key OperationKey) Operation {
 
 	return operation
 }
-
-func Registry() map[OperationKey]Operation {
-	cloned := make(map[OperationKey]Operation, len(registry))
-	for key, operation := range registry {
-		cloned[key] = operation.Clone()
-	}
-
-	return cloned
-}

@@ -38,7 +38,6 @@ func TestHandleDropEventUpdatesProgressForWatchingDrop(t *testing.T) {
 	scheduler.watchingChannelID = 9
 
 	event := pubsub.Event{
-		Topic:   pubsub.MustNewTopic(pubsub.CategoryUser, pubsub.TopicDrops, 1, nil),
 		Message: json.RawMessage(`{"type":"drop-progress","data":{"drop_id":"campaign-progress-drop","current_progress_min":12,"required_progress_min":30}}`),
 	}
 	if err := scheduler.handleDropEvent(context.Background(), event); err != nil {
@@ -71,7 +70,7 @@ func TestHandleDropClaimRestartsWatchingWhenCampaignStillEarnable(t *testing.T) 
 				EndsAt:          now.Add(time.Hour),
 				RequiredMinutes: 30,
 				Benefits: []domain.Benefit{
-					{ID: "claim-benefit-1", Name: "claim-benefit-1", Type: domain.BenefitTypeDirectEntitlement},
+					{ID: "claim-benefit-1", Type: domain.BenefitTypeDirectEntitlement},
 				},
 			},
 			{
@@ -81,7 +80,7 @@ func TestHandleDropClaimRestartsWatchingWhenCampaignStillEarnable(t *testing.T) 
 				EndsAt:          now.Add(time.Hour),
 				RequiredMinutes: 30,
 				Benefits: []domain.Benefit{
-					{ID: "claim-benefit-2", Name: "claim-benefit-2", Type: domain.BenefitTypeDirectEntitlement},
+					{ID: "claim-benefit-2", Type: domain.BenefitTypeDirectEntitlement},
 				},
 			},
 		},
@@ -149,7 +148,6 @@ func TestHandleDropClaimRestartsWatchingWhenCampaignStillEarnable(t *testing.T) 
 	scheduler.watchingChannelID = 9
 
 	event := pubsub.Event{
-		Topic:   pubsub.MustNewTopic(pubsub.CategoryUser, pubsub.TopicDrops, 1, nil),
 		Message: json.RawMessage(`{"type":"drop-claim","data":{"drop_id":"campaign-claim-drop","drop_instance_id":"instance-1"}}`),
 	}
 	if err := scheduler.handleDropEvent(context.Background(), event); err != nil {
@@ -224,7 +222,6 @@ func TestHandleDropClaimRequestsReloadWhenCampaignCannotContinue(t *testing.T) {
 	scheduler.watchingChannelID = 9
 
 	event := pubsub.Event{
-		Topic:   pubsub.MustNewTopic(pubsub.CategoryUser, pubsub.TopicDrops, 1, nil),
 		Message: json.RawMessage(`{"type":"drop-claim","data":{"drop_id":"campaign-claim-reload-drop","drop_instance_id":"instance-2"}}`),
 	}
 	if err := scheduler.handleDropEvent(context.Background(), event); err != nil {
@@ -253,7 +250,6 @@ func TestHandleNotificationEventReloadsAndDeletesRewardNotification(t *testing.T
 	})
 
 	event := pubsub.Event{
-		Topic:   pubsub.MustNewTopic(pubsub.CategoryUser, pubsub.TopicNotifications, 1, nil),
 		Message: json.RawMessage(`{"type":"create-notification","data":{"notification":{"id":"notif-1","type":"user_drop_reward_reminder_notification"}}}`),
 	}
 	if err := scheduler.handleNotificationEvent(context.Background(), event); err != nil {

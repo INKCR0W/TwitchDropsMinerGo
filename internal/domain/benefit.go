@@ -14,10 +14,8 @@ const (
 )
 
 type Benefit struct {
-	ID       string
-	Name     string
-	Type     BenefitType
-	ImageURL string
+	ID   string
+	Type BenefitType
 }
 
 func ParseBenefitType(value string) BenefitType {

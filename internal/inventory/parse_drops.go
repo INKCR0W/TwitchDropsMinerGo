@@ -7,7 +7,7 @@ import (
 	"twitchdropsminergo/internal/domain"
 )
 
-// dropFields 是解析一个掉宝时读取的字段，名称和图片只用于显示，没查到时留空
+// dropFields 是解析一个掉宝时读取的字段，名称只用于显示，没查到时留空
 var dropFields = []string{
 	"id", "startAt", "endAt", "requiredMinutesWatched", "preconditionDrops.*.id",
 	"self.isClaimed", "self.dropInstanceID", "self.currentMinutesWatched",
@@ -94,10 +94,8 @@ func parseBenefits(value any) ([]domain.Benefit, error) {
 		}
 
 		benefits = append(benefits, domain.Benefit{
-			ID:       stringValue(benefitData, "id"),
-			Name:     stringValue(benefitData, "name"),
-			Type:     domain.ParseBenefitType(stringValue(benefitData, "distributionType")),
-			ImageURL: stringValue(benefitData, "imageAssetURL"),
+			ID:   stringValue(benefitData, "id"),
+			Type: domain.ParseBenefitType(stringValue(benefitData, "distributionType")),
 		})
 	}
 

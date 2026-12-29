@@ -62,7 +62,6 @@ func cloneCampaign(campaign *domain.DropsCampaign) (*domain.DropsCampaign, error
 		Game:             campaign.Game,
 		Linked:           campaign.Linked,
 		LinkURL:          campaign.LinkURL,
-		ImageURL:         campaign.ImageURL,
 		StartsAt:         campaign.StartsAt,
 		EndsAt:           campaign.EndsAt,
 		Status:           campaignStatus(campaign),

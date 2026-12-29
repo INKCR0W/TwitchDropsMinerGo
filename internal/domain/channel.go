@@ -1,9 +1,6 @@
 package domain
 
-import (
-	"slices"
-	"strings"
-)
+import "slices"
 
 type Stream struct {
 	BroadcastID  int64
@@ -22,16 +19,6 @@ type Channel struct {
 	Stream        *Stream
 	ACLBased      bool
 	PendingStream bool // 收到了开播迹象，复核还没结束
-}
-
-func (c *Channel) Name() string {
-	if c == nil {
-		return ""
-	}
-	if displayName := strings.TrimSpace(c.DisplayName); displayName != "" {
-		return displayName
-	}
-	return c.Login
 }
 
 func (c *Channel) Online() bool {

@@ -259,7 +259,7 @@ func campaignSpecWithDrop(id string, game domain.Game, startsAt time.Time, endsA
 	}
 	if len(drop.Benefits) == 0 {
 		drop.Benefits = []domain.Benefit{
-			{ID: id + "-benefit", Name: id + "-reward", Type: domain.BenefitTypeDirectEntitlement},
+			{ID: id + "-benefit", Type: domain.BenefitTypeDirectEntitlement},
 		}
 	}
 

@@ -21,7 +21,7 @@ func TestShardDefersSubmittedUntilListenAck(t *testing.T) {
 		PingInterval: time.Hour,
 	})
 	shard := newShard(manager, 0)
-	topic := MustNewTopic(CategoryUser, TopicDrops, 123, nil)
+	topic := newTestTopic(t, CategoryUser, TopicDrops, 123, nil)
 	if !shard.addTopic(topic, 10) {
 		t.Fatal("addTopic 应成功")
 	}
@@ -67,7 +67,7 @@ func TestShardDefersUnsubmittedUntilUnlistenAck(t *testing.T) {
 		PingInterval: time.Hour,
 	})
 	shard := newShard(manager, 0)
-	topic := MustNewTopic(CategoryUser, TopicDrops, 124, nil)
+	topic := newTestTopic(t, CategoryUser, TopicDrops, 124, nil)
 	if !shard.addTopic(topic, 10) {
 		t.Fatal("addTopic 应成功")
 	}
@@ -172,7 +172,7 @@ func TestShardResponseErrorClearsSubmittedAndReconnects(t *testing.T) {
 		},
 	})
 
-	topic := MustNewTopic(CategoryUser, TopicDrops, 77, nil)
+	topic := newTestTopic(t, CategoryUser, TopicDrops, 77, nil)
 	if err := manager.AddTopics(topic); err != nil {
 		t.Fatalf("AddTopics 返回错误: %v", err)
 	}
@@ -225,7 +225,7 @@ func TestShardPerTopicErrorDropsTopicWithoutReconnect(t *testing.T) {
 		},
 	})
 
-	topic := MustNewTopic(CategoryUser, TopicDrops, 77, nil)
+	topic := newTestTopic(t, CategoryUser, TopicDrops, 77, nil)
 	if err := manager.AddTopics(topic); err != nil {
 		t.Fatalf("AddTopics 返回错误: %v", err)
 	}

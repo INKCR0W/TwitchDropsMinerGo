@@ -14,6 +14,11 @@ import (
 	"time"
 )
 
+func isRequestError(err error) bool {
+	var requestError *RequestError
+	return errors.As(err, &requestError)
+}
+
 // newStaticClient 返回总是收到 body 的客户端、请求次数和日志
 func newStaticClient(t *testing.T, body string) (*Client, *atomic.Int32, *bytes.Buffer) {
 	t.Helper()
@@ -74,7 +79,7 @@ func TestRequestErrorReportsMissingData(t *testing.T) {
 			client, requests, _ := newStaticClient(t, `{"data":`+test.data+`,"errors":`+test.errors+`}`)
 
 			_, err := client.Do(t.Context(), MustLookup(OperationCampaigns))
-			if !IsRequestError(err) {
+			if !isRequestError(err) {
 				t.Fatalf("应返回 RequestError，实际为 %v", err)
 			}
 			if got := IsMissing(err, "currentUser.dropCampaigns"); got != test.missing {
@@ -177,7 +182,7 @@ func TestClientDoBatchKeepsOtherItemsWhenOneKeepsTimingOut(t *testing.T) {
 	if user := results[0].Response.Data.(map[string]any)["user"]; results[0].Err != nil || user == nil {
 		t.Fatalf("其他条目应正常返回: data=%v err=%v", user, results[0].Err)
 	}
-	if err := results[1].Err; !IsRequestError(err) || !strings.Contains(err.Error(), "service timeout (user)，已重试 4 次") {
+	if err := results[1].Err; !isRequestError(err) || !strings.Contains(err.Error(), "service timeout (user)，已重试 4 次") {
 		t.Fatalf("超时的条目应说明原因和重试次数，实际为 %v", err)
 	}
 }
@@ -188,7 +193,7 @@ func TestClientDoReturnsPartialDataAfterRetries(t *testing.T) {
 	client, requests, _ := newStaticClient(t, `{"data":{"currentUser":{"login":null,"dropCampaigns":[]}},"errors":[{"message":"service timeout","path":["currentUser","login"]}]}`)
 
 	_, err := client.Do(t.Context(), MustLookup(OperationCampaigns))
-	if !IsRequestError(err) || IsMissing(err, "currentUser.dropCampaigns") {
+	if !isRequestError(err) || IsMissing(err, "currentUser.dropCampaigns") {
 		t.Fatalf("重试用尽后没有出错的数据应可用，实际为 %v", err)
 	}
 	if got := requests.Load(); got != defaultMaxAttempts {
@@ -210,7 +215,7 @@ func TestClientDoBatchLogsExpiredHashOnce(t *testing.T) {
 		t.Fatalf("DoBatch 返回错误: %v", err)
 	}
 	for index, result := range results {
-		if !IsRequestError(result.Err) {
+		if !isRequestError(result.Err) {
 			t.Errorf("第 %d 个条目应返回 RequestError，实际为 %v", index, result.Err)
 		}
 	}

@@ -35,7 +35,7 @@ func TestClientLogsPersistedQueryHashExpiredAfterRetry(t *testing.T) {
 		t.Fatalf("创建 GQL 客户端失败: %v", err)
 	}
 
-	if _, err := client.Do(context.Background(), MustLookup(OperationInventory)); !IsRequestError(err) {
+	if _, err := client.Do(context.Background(), MustLookup(OperationInventory)); !isRequestError(err) {
 		t.Fatalf("期望返回 RequestError，实际为 %v", err)
 	}
 

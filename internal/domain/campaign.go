@@ -13,7 +13,6 @@ type CampaignSpec struct {
 	Game             Game
 	Linked           bool
 	LinkURL          string
-	ImageURL         string
 	StartsAt         time.Time
 	EndsAt           time.Time
 	Status           string
@@ -42,7 +41,6 @@ type DropsCampaign struct {
 	Game             Game
 	Linked           bool
 	LinkURL          string
-	ImageURL         string
 	StartsAt         time.Time
 	EndsAt           time.Time
 	Valid            bool
@@ -58,11 +56,10 @@ func NewCampaign(spec CampaignSpec) (*DropsCampaign, error) {
 		Game:             spec.Game,
 		Linked:           spec.Linked,
 		LinkURL:          spec.LinkURL,
-		ImageURL:         spec.ImageURL,
 		StartsAt:         spec.StartsAt.UTC(),
 		EndsAt:           spec.EndsAt.UTC(),
 		Valid:            !strings.EqualFold(strings.TrimSpace(spec.Status), "EXPIRED"),
-		IsRewardCampaign: spec.IsRewardCampaign || strings.HasPrefix(spec.ID, "reward:"),
+		IsRewardCampaign: spec.IsRewardCampaign,
 		AllowedChannels:  slices.Clone(spec.AllowedChannels),
 		TimedDrops:       make(map[string]*TimedDrop, len(spec.Drops)),
 	}

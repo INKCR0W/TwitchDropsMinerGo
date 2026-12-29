@@ -28,7 +28,7 @@ func TestCampaignAggregatesAndPreconditionsChain(t *testing.T) {
 				RequiredMinutes:    30,
 				RealCurrentMinutes: 15,
 				Benefits: []Benefit{
-					{ID: "benefit-a", Name: "A", Type: BenefitTypeDirectEntitlement},
+					{ID: "benefit-a", Type: BenefitTypeDirectEntitlement},
 				},
 			},
 			{
@@ -39,7 +39,7 @@ func TestCampaignAggregatesAndPreconditionsChain(t *testing.T) {
 				RequiredMinutes:     45,
 				PreconditionDropIDs: []string{"drop-a"},
 				Benefits: []Benefit{
-					{ID: "benefit-b", Name: "B", Type: BenefitTypeDirectEntitlement},
+					{ID: "benefit-b", Type: BenefitTypeDirectEntitlement},
 				},
 			},
 			{
@@ -50,7 +50,7 @@ func TestCampaignAggregatesAndPreconditionsChain(t *testing.T) {
 				RequiredMinutes: 10,
 				IsClaimed:       true,
 				Benefits: []Benefit{
-					{ID: "benefit-c", Name: "C", Type: BenefitTypeDirectEntitlement},
+					{ID: "benefit-c", Type: BenefitTypeDirectEntitlement},
 				},
 			},
 		},
@@ -58,9 +58,6 @@ func TestCampaignAggregatesAndPreconditionsChain(t *testing.T) {
 
 	if claimed := campaign.ClaimedDrops(); claimed != 1 {
 		t.Fatalf("已领取掉宝数不匹配: %d", claimed)
-	}
-	if remaining := campaign.RemainingDrops(); remaining != 2 {
-		t.Fatalf("剩余掉宝数不匹配: %d", remaining)
 	}
 	if required := campaign.RequiredMinutes(); required != 75 {
 		t.Fatalf("活动总所需分钟数不匹配: %d", required)
@@ -103,7 +100,7 @@ func TestCampaignTimeTriggersAndFirstEarnableDrop(t *testing.T) {
 				RequiredMinutes:    60,
 				RealCurrentMinutes: 10,
 				Benefits: []Benefit{
-					{ID: "benefit-slower", Name: "Slower", Type: BenefitTypeDirectEntitlement},
+					{ID: "benefit-slower", Type: BenefitTypeDirectEntitlement},
 				},
 			},
 			{
@@ -114,7 +111,7 @@ func TestCampaignTimeTriggersAndFirstEarnableDrop(t *testing.T) {
 				RequiredMinutes:    30,
 				RealCurrentMinutes: 20,
 				Benefits: []Benefit{
-					{ID: "benefit-faster", Name: "Faster", Type: BenefitTypeDirectEntitlement},
+					{ID: "benefit-faster", Type: BenefitTypeDirectEntitlement},
 				},
 			},
 		},

@@ -24,7 +24,7 @@ func TestManagerWaitUntilConnectedWaitsForListenAck(t *testing.T) {
 		PingInterval: time.Hour,
 	})
 
-	topic := MustNewTopic(CategoryUser, TopicDrops, 88, nil)
+	topic := newTestTopic(t, CategoryUser, TopicDrops, 88, nil)
 	if err := manager.AddTopics(topic); err != nil {
 		t.Fatalf("AddTopics 返回错误: %v", err)
 	}
@@ -73,7 +73,7 @@ func TestWaitUntilConnectedReturnsErrorWhenManagerNotRunning(t *testing.T) {
 		PingInterval: time.Hour,
 	})
 
-	topic := MustNewTopic(CategoryUser, TopicDrops, 99, nil)
+	topic := newTestTopic(t, CategoryUser, TopicDrops, 99, nil)
 	if err := manager.AddTopics(topic); err != nil {
 		t.Fatalf("AddTopics 返回错误: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestStopInterruptsStalledHandshakeWithoutWarning(t *testing.T) {
 		Auth:     &stubAuthState{},
 		Endpoint: "ws://" + peer.address,
 	})
-	if err := manager.AddTopics(MustNewTopic(CategoryUser, TopicDrops, 99, nil)); err != nil {
+	if err := manager.AddTopics(newTestTopic(t, CategoryUser, TopicDrops, 99, nil)); err != nil {
 		t.Fatal(err)
 	}
 	if err := manager.Start(t.Context()); err != nil {

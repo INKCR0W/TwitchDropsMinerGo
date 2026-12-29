@@ -78,7 +78,7 @@ func TestClientReturnsRequestErrorAfterSingleRetryIsConsumed(t *testing.T) {
 	}
 
 	_, err = client.Do(context.Background(), MustLookup(OperationInventory))
-	if !IsRequestError(err) {
+	if !isRequestError(err) {
 		t.Fatalf("期望返回 RequestError，实际为 %v", err)
 	}
 }
@@ -190,7 +190,7 @@ func TestClientStopsRetryingAfterMaxAttempts(t *testing.T) {
 	}
 
 	_, err = client.Do(context.Background(), MustLookup(OperationInventory))
-	if !IsRequestError(err) {
+	if !isRequestError(err) {
 		t.Fatalf("重试耗尽应返回 RequestError，实际为 %v", err)
 	}
 	if attempts.Load() != 3 {

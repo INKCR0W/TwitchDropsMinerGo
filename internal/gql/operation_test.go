@@ -71,11 +71,14 @@ func TestLookupReturnsIndependentCopy(t *testing.T) {
 func TestOperationWithVariablesMergesNestedMaps(t *testing.T) {
 	t.Parallel()
 
-	operation := MustLookup(OperationClaimDrop).MustWithVariables(map[string]any{
+	operation, err := MustLookup(OperationClaimDrop).WithVariables(map[string]any{
 		"input": map[string]any{
 			"dropInstanceID": "claim-1",
 		},
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	input, ok := operation.Variables["input"].(map[string]any)
 	if !ok {

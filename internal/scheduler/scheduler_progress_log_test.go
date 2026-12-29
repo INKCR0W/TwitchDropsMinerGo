@@ -111,7 +111,7 @@ func TestApplyDropProgressLogsNewOverviewWhenDropChanges(t *testing.T) {
 				EndsAt:          now.Add(5 * time.Hour),
 				RequiredMinutes: 30,
 				Benefits: []domain.Benefit{
-					{ID: "benefit-a", Name: "reward-a", Type: domain.BenefitTypeDirectEntitlement},
+					{ID: "benefit-a", Type: domain.BenefitTypeDirectEntitlement},
 				},
 			},
 			{
@@ -121,7 +121,7 @@ func TestApplyDropProgressLogsNewOverviewWhenDropChanges(t *testing.T) {
 				EndsAt:          now.Add(5 * time.Hour),
 				RequiredMinutes: 60,
 				Benefits: []domain.Benefit{
-					{ID: "benefit-b", Name: "reward-b", Type: domain.BenefitTypeDirectEntitlement},
+					{ID: "benefit-b", Type: domain.BenefitTypeDirectEntitlement},
 				},
 			},
 		},

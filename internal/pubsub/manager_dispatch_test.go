@@ -23,7 +23,7 @@ func TestManagerDispatchesIncomingMessage(t *testing.T) {
 	})
 
 	events := make(chan Event, 1)
-	topic := MustNewTopic(CategoryUser, TopicDrops, 42, func(_ context.Context, event Event) error {
+	topic := newTestTopic(t, CategoryUser, TopicDrops, 42, func(_ context.Context, event Event) error {
 		events <- event
 		return nil
 	})
@@ -87,7 +87,7 @@ func TestManagerProcessesHandlersSerially(t *testing.T) {
 
 	entered := make(chan struct{}, 2)
 	release := make(chan struct{})
-	topic := MustNewTopic(CategoryUser, TopicDrops, 42, func(_ context.Context, event Event) error {
+	topic := newTestTopic(t, CategoryUser, TopicDrops, 42, func(_ context.Context, event Event) error {
 		entered <- struct{}{}
 		<-release
 		return nil

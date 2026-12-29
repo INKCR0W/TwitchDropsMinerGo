@@ -30,7 +30,7 @@ func TestManagerReconnectsAfterPingTimeoutAndResubscribes(t *testing.T) {
 		},
 	})
 
-	topic := MustNewTopic(CategoryUser, TopicDrops, 77, nil)
+	topic := newTestTopic(t, CategoryUser, TopicDrops, 77, nil)
 	if err := manager.AddTopics(topic); err != nil {
 		t.Fatalf("AddTopics 返回错误: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestManagerBacksOffAfterEstablishedConnectionFailure(t *testing.T) {
 		},
 	})
 
-	topic := MustNewTopic(CategoryUser, TopicDrops, 77, nil)
+	topic := newTestTopic(t, CategoryUser, TopicDrops, 77, nil)
 	if err := manager.AddTopics(topic); err != nil {
 		t.Fatalf("AddTopics 返回错误: %v", err)
 	}
@@ -172,7 +172,7 @@ func newBackoffTestManager(t *testing.T, clock *testClock, dialer *fakeDialer, s
 func startBackoffTestManager(t *testing.T, manager *Manager, userID int64) {
 	t.Helper()
 
-	if err := manager.AddTopics(MustNewTopic(CategoryUser, TopicDrops, userID, nil)); err != nil {
+	if err := manager.AddTopics(newTestTopic(t, CategoryUser, TopicDrops, userID, nil)); err != nil {
 		t.Fatalf("AddTopics 返回错误: %v", err)
 	}
 

@@ -179,7 +179,7 @@ func TestComputeWantedGamesSmartBalanceKeepsGamesWithAFinishableDrop(t *testing.
 				EndsAt:          now.Add(40 * time.Minute),
 				RequiredMinutes: 300,
 				Benefits: []domain.Benefit{
-					{ID: "benefit-long", Name: "long-reward", Type: domain.BenefitTypeDirectEntitlement},
+					{ID: "benefit-long", Type: domain.BenefitTypeDirectEntitlement},
 				},
 			},
 			{
@@ -189,7 +189,7 @@ func TestComputeWantedGamesSmartBalanceKeepsGamesWithAFinishableDrop(t *testing.
 				EndsAt:          now.Add(3 * time.Hour),
 				RequiredMinutes: 20,
 				Benefits: []domain.Benefit{
-					{ID: "benefit-short", Name: "short-reward", Type: domain.BenefitTypeDirectEntitlement},
+					{ID: "benefit-short", Type: domain.BenefitTypeDirectEntitlement},
 				},
 			},
 		},
@@ -240,7 +240,7 @@ func TestComputeWantedGamesSmartBalanceKeepsCampaignWithLateFinalDropBehindPreco
 				RequiredMinutes:     30,
 				PreconditionDropIDs: []string{"drop-precondition"},
 				Benefits: []domain.Benefit{
-					{ID: "benefit-final", Name: "final-reward", Type: domain.BenefitTypeDirectEntitlement},
+					{ID: "benefit-final", Type: domain.BenefitTypeDirectEntitlement},
 				},
 			},
 		},

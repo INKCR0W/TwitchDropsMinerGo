@@ -240,9 +240,8 @@ func (s *shard) dispatchMessage(ctx context.Context, payload json.RawMessage) er
 	}
 
 	event := Event{
-		Topic:      topic,
-		Message:    raw,
-		ReceivedAt: s.manager.now().UTC(),
+		Topic:   topic,
+		Message: raw,
 	}
 
 	events := s.eventsChan()

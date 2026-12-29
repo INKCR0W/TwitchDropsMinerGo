@@ -35,7 +35,6 @@ func advanceClock(elapsed time.Duration) {
 func pushDropClaim(t *testing.T, scheduler *Scheduler) error {
 	t.Helper()
 	err := scheduler.handleDropEvent(t.Context(), pubsub.Event{
-		Topic:   pubsub.MustNewTopic(pubsub.CategoryUser, pubsub.TopicDrops, 1, nil),
 		Message: json.RawMessage(`{"type":"drop-claim","data":{"drop_id":"campaign-claim-drop","drop_instance_id":"instance-1"}}`),
 	})
 	synctest.Wait()

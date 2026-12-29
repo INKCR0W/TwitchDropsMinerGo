@@ -3,13 +3,10 @@ package inventory
 import (
 	"fmt"
 	"log/slog"
-	"regexp"
 	"time"
 
 	"twitchdropsminergo/internal/domain"
 )
-
-var boxArtDimensionsPattern = regexp.MustCompile(`-\d+x\d+(\.(?:jpg|png|gif))$`)
 
 func buildCampaigns(payload map[string]any, claimedBenefits map[string]time.Time, logger *slog.Logger) ([]*domain.DropsCampaign, error) {
 	campaigns := make([]*domain.DropsCampaign, 0, len(payload))
@@ -47,7 +44,6 @@ func buildCampaign(data map[string]any, claimedBenefits map[string]time.Time) (*
 		Game:             parseGame(gameData),
 		Linked:           boolValue(selfData, "isAccountConnected"),
 		LinkURL:          stringValue(data, "accountLinkURL"),
-		ImageURL:         normalizeBoxArtURL(stringValue(gameData, "boxArtURL")),
 		StartsAt:         timeValue(data, "startAt"),
 		EndsAt:           timeValue(data, "endAt"),
 		Status:           stringValue(data, "status"),
@@ -158,11 +154,4 @@ func parseClaimedBenefits(values []any) (claimedBenefits map[string]time.Time, c
 		claimedBenefits[benefitID] = awardedAt
 	}
 	return claimedBenefits, complete
-}
-
-func normalizeBoxArtURL(rawURL string) string {
-	if rawURL == "" {
-		return ""
-	}
-	return boxArtDimensionsPattern.ReplaceAllString(rawURL, "$1")
 }

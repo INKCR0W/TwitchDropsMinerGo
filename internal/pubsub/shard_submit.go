@@ -53,10 +53,7 @@ func (s *shard) resolvePending(nonce string, responseErr string) error {
 			if action == "" {
 				action = "请求"
 			}
-			// 换用新登录后，旧 token 的错误可能才到
-			if pending.accessToken == s.manager.accessToken() {
-				s.manager.auth.RequestRevalidation()
-			}
+			s.manager.auth.RequestRevalidation()
 			return fmt.Errorf("PubSub %s %w: %s", action, errAuthRejected, responseErr)
 		}
 		s.manager.logger.Warn("PubSub 订阅被拒绝，丢弃相关 topic 并保持连接",

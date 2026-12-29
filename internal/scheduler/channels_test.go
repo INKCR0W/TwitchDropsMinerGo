@@ -64,7 +64,7 @@ func TestCanWatchAllowsSpecialEventsWithoutDropsEnabled(t *testing.T) {
 					EndsAt:          now.Add(time.Hour),
 					RequiredMinutes: 10,
 					Benefits: []domain.Benefit{
-						{ID: "benefit-special", Name: "Special Reward", Type: domain.BenefitTypeDirectEntitlement},
+						{ID: "benefit-special", Type: domain.BenefitTypeDirectEntitlement},
 					},
 				},
 			},

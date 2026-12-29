@@ -26,11 +26,6 @@ func (e *RequestError) Error() string {
 	return e.Message
 }
 
-func IsRequestError(err error) bool {
-	var requestError *RequestError
-	return errors.As(err, &requestError)
-}
-
 // IsMissing 判断 paths 中是否有值因 err 没有查到，值内部的缺失不算。路径中的 * 匹配任意一段
 func IsMissing(err error, paths ...string) bool {
 	return matchMissing(err, paths, func(missing, path string) bool {

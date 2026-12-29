@@ -74,7 +74,7 @@ func rewardMinuteCampaign(t *testing.T, goal, initial int) *DropsCampaign {
 		Drops: []TimedDropSpec{{
 			ID: "drop", Name: "drop", RequiredMinutes: goal, RealCurrentMinutes: initial,
 			StartsAt: now.Add(-time.Hour), EndsAt: now.Add(time.Hour),
-			Benefits: []Benefit{{ID: "benefit", Name: "reward", Type: BenefitTypeDirectEntitlement}},
+			Benefits: []Benefit{{ID: "benefit", Type: BenefitTypeDirectEntitlement}},
 		}},
 	})
 }

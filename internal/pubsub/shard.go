@@ -27,9 +27,8 @@ type shard struct {
 const eventBufferSize = 64
 
 type pendingSubmission struct {
-	action      string
-	topics      []string
-	accessToken string
+	action string
+	topics []string
 }
 
 func newShard(manager *Manager, index int) *shard {

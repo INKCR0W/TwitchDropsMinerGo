@@ -80,21 +80,6 @@ func (c *DropsCampaign) HasBadgeOrEmote() bool {
 	return false
 }
 
-func (c *DropsCampaign) Finished() bool {
-	if c == nil {
-		return false
-	}
-	if len(c.Drops()) == 0 {
-		return false
-	}
-	for _, drop := range c.Drops() {
-		if !drop.IsClaimed && drop.RequiredMinutes > 0 {
-			return false
-		}
-	}
-	return true
-}
-
 func (c *DropsCampaign) ClaimedDrops() int {
 	if c == nil {
 		return 0
@@ -103,20 +88,6 @@ func (c *DropsCampaign) ClaimedDrops() int {
 	total := 0
 	for _, drop := range c.Drops() {
 		if drop.IsClaimed {
-			total++
-		}
-	}
-	return total
-}
-
-func (c *DropsCampaign) RemainingDrops() int {
-	if c == nil {
-		return 0
-	}
-
-	total := 0
-	for _, drop := range c.Drops() {
-		if !drop.IsClaimed {
 			total++
 		}
 	}

@@ -30,7 +30,7 @@ func TestClientTurnsServerErrorPathIntoNil(t *testing.T) {
 	}
 
 	response, err := client.Do(context.Background(), MustLookup(OperationCampaigns))
-	if !IsRequestError(err) || !strings.Contains(err.Error(), "server error (currentUser.dropCampaigns.1)") {
+	if !isRequestError(err) || !strings.Contains(err.Error(), "server error (currentUser.dropCampaigns.1)") {
 		t.Fatalf("应返回带出错路径的 RequestError，实际为 %v", err)
 	}
 
@@ -75,7 +75,7 @@ func TestClientReturnsErrorWhenServerErrorIsMixedWithUnknownError(t *testing.T) 
 	}
 
 	_, err = client.Do(context.Background(), MustLookup(OperationCampaigns))
-	if !IsRequestError(err) {
+	if !isRequestError(err) {
 		t.Fatalf("混合未知错误应返回 RequestError，实际为 %v", err)
 	}
 }
@@ -105,7 +105,7 @@ func TestClientNullifiesAllServerErrorPaths(t *testing.T) {
 
 	response, err := client.Do(context.Background(), MustLookup(OperationCampaigns))
 	const wantMessage = "server error (currentUser.dropCampaigns.0); server error (currentUser.dropCampaigns.2)，共 2 处错误"
-	if !IsRequestError(err) || !strings.Contains(err.Error(), wantMessage) {
+	if !isRequestError(err) || !strings.Contains(err.Error(), wantMessage) {
 		t.Fatalf("应返回 RequestError 并说明各处错误，实际为 %v", err)
 	}
 	data := response.Data.(map[string]any)
@@ -125,7 +125,7 @@ func TestClientReportsIntegrityErrorLikeOthers(t *testing.T) {
 	}`)
 
 	response, err := client.Do(t.Context(), MustLookup(OperationCampaigns))
-	if !IsRequestError(err) || !IsMissing(err, "currentUser.dropCampaigns") || IsMissing(err, "currentUser.login") {
+	if !isRequestError(err) || !IsMissing(err, "currentUser.dropCampaigns") || IsMissing(err, "currentUser.login") {
 		t.Fatalf("应返回 RequestError 并说明哪里没查到，实际为 %v", err)
 	}
 	if login := response.Data.(map[string]any)["currentUser"].(map[string]any)["login"]; login != "a" {
@@ -158,7 +158,7 @@ func TestClientReportsTopLevelErrorWithData(t *testing.T) {
 	}
 
 	_, err = client.Do(context.Background(), MustLookup(OperationCampaigns))
-	if !IsRequestError(err) {
+	if !isRequestError(err) {
 		t.Fatalf("顶层 error 应使请求失败，实际为 %v", err)
 	}
 }

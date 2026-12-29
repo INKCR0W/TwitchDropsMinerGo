@@ -75,7 +75,7 @@ func (s *shard) syncTopics(ctx context.Context, conn Connection) error {
 		if err != nil {
 			return err
 		}
-		s.markPending(nonce, pendingSubmission{action: "UNLISTEN", topics: batch, accessToken: accessToken})
+		s.markPending(nonce, pendingSubmission{action: "UNLISTEN", topics: batch})
 	}
 
 	if len(added) == 0 {
@@ -97,7 +97,7 @@ func (s *shard) syncTopics(ctx context.Context, conn Connection) error {
 		if err != nil {
 			return err
 		}
-		s.markPending(nonce, pendingSubmission{action: "LISTEN", topics: batch, accessToken: accessToken})
+		s.markPending(nonce, pendingSubmission{action: "LISTEN", topics: batch})
 	}
 
 	return nil

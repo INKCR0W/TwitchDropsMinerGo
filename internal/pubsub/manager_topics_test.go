@@ -10,10 +10,19 @@ import (
 	"twitchdropsminergo/internal/auth"
 )
 
+func newTestTopic(t *testing.T, category Category, name Name, targetID int64, handler Handler) Topic {
+	t.Helper()
+	topic, err := NewTopic(category, name, targetID, handler)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return topic
+}
+
 func TestTopicHelpersMatchReferenceFormat(t *testing.T) {
 	t.Parallel()
 
-	userTopic := MustNewTopic(CategoryUser, TopicDrops, 42, nil)
+	userTopic := newTestTopic(t, CategoryUser, TopicDrops, 42, nil)
 	if userTopic.Key() != "user-drop-events.42" {
 		t.Fatalf("用户 topic key 不匹配: %q", userTopic.Key())
 	}
@@ -24,11 +33,6 @@ func TestTopicHelpersMatchReferenceFormat(t *testing.T) {
 	}
 	if channelTopic.Key() != "broadcast-settings-update.99" {
 		t.Fatalf("频道 topic key 不匹配: %q", channelTopic.Key())
-	}
-
-	prefix, targetID, ok := ParseTopicKey(channelTopic.Key())
-	if !ok || prefix != "broadcast-settings-update" || targetID != 99 {
-		t.Fatalf("解析 topic key 失败: prefix=%q targetID=%d ok=%v", prefix, targetID, ok)
 	}
 }
 
@@ -41,9 +45,9 @@ func TestManagerShardsAndRecyclesTopics(t *testing.T) {
 		ShardTopicLimit: 2,
 	})
 
-	topic1 := MustNewTopic(CategoryUser, TopicDrops, 1, nil)
-	topic2 := MustNewTopic(CategoryUser, TopicNotifications, 1, nil)
-	topic3 := MustNewTopic(CategoryChannel, TopicStreamState, 10, nil)
+	topic1 := newTestTopic(t, CategoryUser, TopicDrops, 1, nil)
+	topic2 := newTestTopic(t, CategoryUser, TopicNotifications, 1, nil)
+	topic3 := newTestTopic(t, CategoryChannel, TopicStreamState, 10, nil)
 
 	if err := manager.AddTopics(topic1, topic2, topic3); err != nil {
 		t.Fatalf("AddTopics 返回错误: %v", err)
@@ -78,8 +82,8 @@ func TestManagerRejectsTopicOverflow(t *testing.T) {
 	})
 
 	err := manager.AddTopics(
-		MustNewTopic(CategoryUser, TopicDrops, 1, nil),
-		MustNewTopic(CategoryUser, TopicNotifications, 1, nil),
+		newTestTopic(t, CategoryUser, TopicDrops, 1, nil),
+		newTestTopic(t, CategoryUser, TopicNotifications, 1, nil),
 	)
 	if !errors.Is(err, ErrTopicLimitExceeded) {
 		t.Fatalf("期望返回 ErrTopicLimitExceeded，实际为 %v", err)
@@ -108,9 +112,9 @@ func TestManagerBatchesListenAndUnlistenCommands(t *testing.T) {
 	})
 
 	topics := []Topic{
-		MustNewTopic(CategoryUser, TopicDrops, 1, nil),
-		MustNewTopic(CategoryUser, TopicNotifications, 1, nil),
-		MustNewTopic(CategoryChannel, TopicStreamState, 10, nil),
+		newTestTopic(t, CategoryUser, TopicDrops, 1, nil),
+		newTestTopic(t, CategoryUser, TopicNotifications, 1, nil),
+		newTestTopic(t, CategoryChannel, TopicStreamState, 10, nil),
 	}
 	if err := manager.AddTopics(topics...); err != nil {
 		t.Fatalf("AddTopics 返回错误: %v", err)

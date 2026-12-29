@@ -10,10 +10,7 @@ import (
 	"twitchdropsminergo/internal/gql"
 )
 
-const (
-	rewardCampaignIDPrefix = "reward:"
-	defaultRewardImageURL  = "https://static-cdn.jtvnw.net/assets/favicon-32-e29e246c157142c94346.png"
-)
+const rewardCampaignIDPrefix = "reward:"
 
 var rewardCampaignKeys = []string{
 	"rewardCampaignsAvailableToUser",
@@ -21,17 +18,13 @@ var rewardCampaignKeys = []string{
 	"rewardCampaignsInProgress",
 }
 
-// rewardCampaignFields 是换算奖励活动时读取的字段，奖励只用第一个，它的名称、图片和活动的链接只用于显示
+// rewardCampaignFields 是换算奖励活动时读取的字段，奖励只用第一个，它的名称和活动的链接只用于显示
 var rewardCampaignFields = []string{
 	"id", "name", "game.id", "game.name", "game.displayName", "game.slug", "startsAt", "endsAt",
 	"unlockRequirements.minuteWatchedGoal", "rewards.0.id", "rewards.0.earnableUntil",
 }
 
-func rewardCampaignToDropCampaign(data map[string]any, now time.Time) (map[string]any, bool, error) {
-	return rewardCampaignToDropCampaignWithProgress(data, now, 0)
-}
-
-func rewardCampaignToDropCampaignWithProgress(data map[string]any, now time.Time, currentMinutes int) (map[string]any, bool, error) {
+func rewardCampaignToDropCampaign(data map[string]any, now time.Time, currentMinutes int) (map[string]any, bool, error) {
 	if len(data) == 0 {
 		return nil, false, nil
 	}
@@ -101,9 +94,7 @@ func rewardCampaignToDropCampaignWithProgress(data map[string]any, now time.Time
 			map[string]any{
 				"benefit": map[string]any{
 					"id":               rewardID,
-					"name":             rewardName,
 					"distributionType": string(domain.BenefitTypeDirectEntitlement),
-					"imageAssetURL":    firstRewardImageURL(reward),
 				},
 			},
 		},
@@ -157,24 +148,6 @@ func firstReward(rewards []any) map[string]any {
 	return optionalMap(rewards[0])
 }
 
-func firstRewardImageURL(reward map[string]any) string {
-	for _, key := range []string{"thumbnailImage", "bannerImage"} {
-		if imageURL := imageURLFromMap(optionalMap(reward[key])); imageURL != "" {
-			return imageURL
-		}
-	}
-	return defaultRewardImageURL
-}
-
-func imageURLFromMap(image map[string]any) string {
-	for _, key := range []string{"image1xURL", "url"} {
-		if url := stringValue(image, key); url != "" {
-			return url
-		}
-	}
-	return ""
-}
-
 func firstNonEmpty(values ...string) string {
 	for _, value := range values {
 		if trimmed := strings.TrimSpace(value); trimmed != "" {
@@ -195,7 +168,7 @@ func (r *Refresher) convertRewardCampaigns(campaigns []map[string]any, now time.
 			continue
 		}
 
-		converted, ok, err := rewardCampaignToDropCampaignWithProgress(campaign, now, rewardProgressMinutes[campaignID])
+		converted, ok, err := rewardCampaignToDropCampaign(campaign, now, rewardProgressMinutes[campaignID])
 		if err != nil {
 			r.logger.Warn("跳过无法解析的 reward campaign", "campaign_id", stringValue(campaign, "id"), "error", err)
 			continue

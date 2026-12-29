@@ -99,7 +99,7 @@ func TestClientReportsStatusOfRejectedRequest(t *testing.T) {
 				}
 
 				err = request(t.Context(), client)
-				if !IsRequestError(err) || !strings.Contains(err.Error(), strconv.Itoa(test.status)) || !strings.Contains(err.Error(), test.reason) {
+				if !isRequestError(err) || !strings.Contains(err.Error(), strconv.Itoa(test.status)) || !strings.Contains(err.Error(), test.reason) {
 					t.Fatalf("错误应说明状态码和原因，实际为 %v", err)
 				}
 				if attempts.Load() != 1 {

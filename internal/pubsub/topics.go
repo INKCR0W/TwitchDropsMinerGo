@@ -55,16 +55,13 @@ var topicPrefixes = map[Category]map[Name]string{
 }
 
 type Event struct {
-	Topic      Topic
-	Message    json.RawMessage
-	ReceivedAt time.Time
+	Topic   Topic
+	Message json.RawMessage
 }
 
 type Handler func(context.Context, Event) error
 
 type Topic struct {
-	category Category
-	name     Name
 	targetID int64
 	key      string
 	handler  Handler
@@ -81,21 +78,10 @@ func NewTopic(category Category, name Name, targetID int64, handler Handler) (To
 	}
 
 	return Topic{
-		category: category,
-		name:     name,
 		targetID: targetID,
 		key:      key,
 		handler:  handler,
 	}, nil
-}
-
-func MustNewTopic(category Category, name Name, targetID int64, handler Handler) Topic {
-	topic, err := NewTopic(category, name, targetID, handler)
-	if err != nil {
-		panic(err)
-	}
-
-	return topic
 }
 
 func UserTopic(name Name, userID int64, handler Handler) (Topic, error) {
@@ -120,26 +106,6 @@ func TopicKey(category Category, name Name, targetID int64) (string, error) {
 	return fmt.Sprintf("%s.%d", prefix, targetID), nil
 }
 
-func ParseTopicKey(key string) (string, int64, bool) {
-	key = strings.TrimSpace(key)
-	if key == "" {
-		return "", 0, false
-	}
-
-	index := strings.LastIndexByte(key, '.')
-	if index <= 0 || index == len(key)-1 {
-		return "", 0, false
-	}
-
-	prefix := key[:index]
-	var targetID int64
-	if _, err := fmt.Sscanf(key[index+1:], "%d", &targetID); err != nil || targetID <= 0 {
-		return "", 0, false
-	}
-
-	return prefix, targetID, true
-}
-
 func NormalizeTopicKeys(keys []string) []string {
 	if len(keys) == 0 {
 		return []string{}
@@ -161,14 +127,6 @@ func NormalizeTopicKeys(keys []string) []string {
 
 	sort.Strings(normalized)
 	return normalized
-}
-
-func (t Topic) Category() Category {
-	return t.category
-}
-
-func (t Topic) Name() Name {
-	return t.name
 }
 
 func (t Topic) TargetID() int64 {

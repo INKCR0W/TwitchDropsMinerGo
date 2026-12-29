@@ -52,7 +52,7 @@ func TestRewardCampaignToDropCampaignConvertsBuilderCape(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
-	converted, ok, err := rewardCampaignToDropCampaign(builderCapeRewardCampaignMap(), now)
+	converted, ok, err := rewardCampaignToDropCampaign(builderCapeRewardCampaignMap(), now, 0)
 	if err != nil {
 		t.Fatalf("转换 Builder Cape 失败: %v", err)
 	}
@@ -110,9 +110,6 @@ func TestRewardCampaignToDropCampaignConvertsBuilderCape(t *testing.T) {
 	if got := stringValue(benefit, "distributionType"); got != string(domain.BenefitTypeDirectEntitlement) {
 		t.Fatalf("distributionType 不匹配: %q", got)
 	}
-	if got := stringValue(benefit, "imageAssetURL"); got != "https://static-cdn.jtvnw.net/twitch-quests-assets/REWARD/thumb.png" {
-		t.Fatalf("图片 URL 应优先使用 thumbnailImage: %q", got)
-	}
 }
 
 func TestRewardCampaignToDropCampaignSkipsMissingGame(t *testing.T) {
@@ -121,7 +118,7 @@ func TestRewardCampaignToDropCampaignSkipsMissingGame(t *testing.T) {
 	input := builderCapeRewardCampaignMap()
 	input["game"] = nil
 
-	_, ok, err := rewardCampaignToDropCampaign(input, time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC))
+	_, ok, err := rewardCampaignToDropCampaign(input, time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC), 0)
 	if err != nil {
 		t.Fatalf("缺失 game 应跳过而不是报错: %v", err)
 	}
@@ -136,7 +133,7 @@ func TestRewardCampaignToDropCampaignUsesSafeFallbacksForMissingReward(t *testin
 	input := builderCapeRewardCampaignMap()
 	input["rewards"] = []any{}
 
-	converted, ok, err := rewardCampaignToDropCampaign(input, time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC))
+	converted, ok, err := rewardCampaignToDropCampaign(input, time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC), 0)
 	if err != nil {
 		t.Fatalf("缺失 rewards 时应使用 campaign 字段兜底: %v", err)
 	}
@@ -155,14 +152,6 @@ func TestRewardCampaignToDropCampaignUsesSafeFallbacksForMissingReward(t *testin
 	if got := stringValue(drop, "name"); got != "Builder Cape" {
 		t.Fatalf("缺失 reward name 时应使用 campaign name 兜底: %q", got)
 	}
-	benefitEdges, err := sliceFromMap(drop, "benefitEdges")
-	if err != nil {
-		t.Fatalf("benefitEdges 解析失败: %v", err)
-	}
-	benefit := optionalMap(optionalMap(benefitEdges[0])["benefit"])
-	if got := stringValue(benefit, "imageAssetURL"); got != defaultRewardImageURL {
-		t.Fatalf("缺失 reward 图片时应使用默认图片: %q", got)
-	}
 }
 
 func TestRewardCampaignToDropCampaignRejectsInvalidTimes(t *testing.T) {
@@ -171,7 +160,7 @@ func TestRewardCampaignToDropCampaignRejectsInvalidTimes(t *testing.T) {
 	input := builderCapeRewardCampaignMap()
 	input["startsAt"] = "not-a-time"
 
-	_, ok, err := rewardCampaignToDropCampaign(input, time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC))
+	_, ok, err := rewardCampaignToDropCampaign(input, time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC), 0)
 	if err == nil {
 		t.Fatal("无效时间应返回错误，避免后续误判为 EXPIRED")
 	}
@@ -210,7 +199,7 @@ func TestRewardCampaignStatusFromTimes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			converted, ok, err := rewardCampaignToDropCampaign(builderCapeRewardCampaignMap(), tc.now)
+			converted, ok, err := rewardCampaignToDropCampaign(builderCapeRewardCampaignMap(), tc.now, 0)
 			if err != nil {
 				t.Fatalf("转换失败: %v", err)
 			}

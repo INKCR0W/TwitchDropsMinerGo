@@ -140,15 +140,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 
 // Do 遇到重试后仍未解决的响应错误时返回 *RequestError，同时返回查到的部分数据
 func (c *Client) Do(ctx context.Context, operation Operation) (Response, error) {
-	return c.doSingle(ctx, operation)
-}
-
-func (c *Client) DoRaw(ctx context.Context, query RawQuery) (Response, error) {
-	return c.doSingle(ctx, query)
-}
-
-func (c *Client) doSingle(ctx context.Context, payload any) (Response, error) {
-	results, err := c.do(ctx, payload, true)
+	results, err := c.do(ctx, []Operation{operation}, true)
 	if err != nil {
 		return Response{}, err
 	}
@@ -165,22 +157,17 @@ func (c *Client) DoBatch(ctx context.Context, operations []Operation) ([]BatchRe
 	return c.do(ctx, operations, false)
 }
 
-func (c *Client) do(ctx context.Context, payload any, single bool) ([]BatchResult, error) {
+func (c *Client) do(ctx context.Context, operations []Operation, single bool) ([]BatchResult, error) {
 	if c == nil {
 		return nil, fmt.Errorf("GQL 客户端未初始化")
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	var operations []Operation
-	if !single {
-		var ok bool
-		operations, ok = payload.([]Operation)
-		if !ok {
-			return nil, fmt.Errorf("GQL batch 请求类型不正确: %T", payload)
-		}
+	var payload any = operations
+	if single {
+		payload = operations[0]
 	}
-
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, fmt.Errorf("序列化 GQL 请求失败: %w", err)

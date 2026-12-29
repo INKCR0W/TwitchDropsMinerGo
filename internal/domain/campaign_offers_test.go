@@ -26,7 +26,7 @@ func offersTestCampaign(t *testing.T, campaignID string, game Game, isReward boo
 				StartsAt:        now.Add(-time.Hour),
 				EndsAt:          now.Add(time.Hour),
 				RequiredMinutes: 15,
-				Benefits:        []Benefit{{ID: "benefit", Name: "Badge", Type: BenefitTypeBadge}},
+				Benefits:        []Benefit{{ID: "benefit", Type: BenefitTypeBadge}},
 			},
 		},
 	})

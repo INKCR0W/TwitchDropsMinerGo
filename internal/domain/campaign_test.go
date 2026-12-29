@@ -25,7 +25,7 @@ func TestCampaignEligibleHonorsBadgeToggle(t *testing.T) {
 				EndsAt:          now.Add(time.Hour),
 				RequiredMinutes: 15,
 				Benefits: []Benefit{
-					{ID: "benefit-badge", Name: "Badge", Type: BenefitTypeBadge},
+					{ID: "benefit-badge", Type: BenefitTypeBadge},
 				},
 			},
 		},
@@ -63,7 +63,7 @@ func TestNewCampaignNormalizesClaimedDropAndRejectsDuplicateID(t *testing.T) {
 				ExtraCurrentMinutes: 7,
 				IsClaimed:           true,
 				Benefits: []Benefit{
-					{ID: "benefit-claimed", Name: "Claimed", Type: BenefitTypeDirectEntitlement},
+					{ID: "benefit-claimed", Type: BenefitTypeDirectEntitlement},
 				},
 			},
 		},
@@ -181,13 +181,13 @@ func cumulativeCounterCampaign(t *testing.T, now time.Time) *DropsCampaign {
 		EndsAt:   now.Add(24 * time.Hour),
 		Drops: []TimedDropSpec{
 			{ID: "ultraviolet", Name: "EWC UltraViolet", StartsAt: now.Add(-time.Hour), EndsAt: now.Add(24 * time.Hour), RequiredMinutes: 0,
-				Benefits: []Benefit{{ID: "uv", Name: "UltraViolet", Type: BenefitTypeBadge}}},
+				Benefits: []Benefit{{ID: "uv", Type: BenefitTypeBadge}}},
 			{ID: "bronze", Name: "EWC Bronze", StartsAt: now.Add(-time.Hour), EndsAt: now.Add(24 * time.Hour), RequiredMinutes: 60,
-				Benefits: []Benefit{{ID: "bronze", Name: "Bronze", Type: BenefitTypeBadge}}},
+				Benefits: []Benefit{{ID: "bronze", Type: BenefitTypeBadge}}},
 			{ID: "silver", Name: "EWC Silver", StartsAt: now.Add(-time.Hour), EndsAt: now.Add(24 * time.Hour), RequiredMinutes: 120,
-				Benefits: []Benefit{{ID: "silver", Name: "Silver", Type: BenefitTypeBadge}}},
+				Benefits: []Benefit{{ID: "silver", Type: BenefitTypeBadge}}},
 			{ID: "diamond", Name: "EWC 2026 (Diamond) Reward Group", StartsAt: now.Add(-time.Hour), EndsAt: now.Add(24 * time.Hour), RequiredMinutes: 720,
-				Benefits: []Benefit{{ID: "diamond", Name: "Diamond", Type: BenefitTypeBadge}}},
+				Benefits: []Benefit{{ID: "diamond", Type: BenefitTypeBadge}}},
 		},
 	})
 }
@@ -271,14 +271,14 @@ func TestObserveMinutesSkipsOtherWindowsPreconditionsAndClaimed(t *testing.T) {
 		Linked: true, Status: "ACTIVE", StartsAt: now.Add(-48 * time.Hour), EndsAt: now.Add(48 * time.Hour),
 		Drops: []TimedDropSpec{
 			{ID: "week1", Name: "week1", StartsAt: now.Add(-time.Hour), EndsAt: now.Add(time.Hour), RequiredMinutes: 60,
-				Benefits: []Benefit{{ID: "w1", Name: "w1", Type: BenefitTypeBadge}}},
+				Benefits: []Benefit{{ID: "w1", Type: BenefitTypeBadge}}},
 			{ID: "week2", Name: "week2", StartsAt: now.Add(24 * time.Hour), EndsAt: now.Add(48 * time.Hour), RequiredMinutes: 60,
-				Benefits: []Benefit{{ID: "w2", Name: "w2", Type: BenefitTypeBadge}}},
+				Benefits: []Benefit{{ID: "w2", Type: BenefitTypeBadge}}},
 			{ID: "tier1", Name: "tier1", StartsAt: now.Add(-time.Hour), EndsAt: now.Add(time.Hour), RequiredMinutes: 30, IsClaimed: true,
-				Benefits: []Benefit{{ID: "t1", Name: "t1", Type: BenefitTypeBadge}}},
+				Benefits: []Benefit{{ID: "t1", Type: BenefitTypeBadge}}},
 			{ID: "tier2", Name: "tier2", StartsAt: now.Add(-time.Hour), EndsAt: now.Add(time.Hour), RequiredMinutes: 30,
 				PreconditionDropIDs: []string{"tier1"},
-				Benefits:            []Benefit{{ID: "t2", Name: "t2", Type: BenefitTypeBadge}}},
+				Benefits:            []Benefit{{ID: "t2", Type: BenefitTypeBadge}}},
 		},
 	})
 

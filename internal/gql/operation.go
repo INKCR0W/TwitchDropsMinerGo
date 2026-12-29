@@ -23,11 +23,6 @@ type Operation struct {
 	Variables     map[string]any      `json:"variables,omitempty"`
 }
 
-type RawQuery struct {
-	Query     string         `json:"query"`
-	Variables map[string]any `json:"variables,omitempty"`
-}
-
 type OperationExtensions struct {
 	PersistedQuery PersistedQuery `json:"persistedQuery"`
 }
@@ -76,15 +71,6 @@ func (o Operation) WithVariables(variables map[string]any) (Operation, error) {
 	}
 
 	return cloned, nil
-}
-
-func (o Operation) MustWithVariables(variables map[string]any) Operation {
-	operation, err := o.WithVariables(variables)
-	if err != nil {
-		panic(err)
-	}
-
-	return operation
 }
 
 func (o Operation) Validate() error {

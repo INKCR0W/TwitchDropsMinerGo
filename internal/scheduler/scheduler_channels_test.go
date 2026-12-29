@@ -35,7 +35,7 @@ func restrictedCampaign(startedAt time.Time, duration time.Duration, channelIDs 
 
 func (b *channelBackend) assertSubscribed(t *testing.T, channelIDs ...int64) {
 	t.Helper()
-	want := userTopicKeys(1)
+	want := []string{"onsite-notifications.1", "user-drop-events.1"}
 	for _, channelID := range channelIDs {
 		want = append(want, fmt.Sprintf("broadcast-settings-update.%d", channelID), fmt.Sprintf("video-playback-by-id.%d", channelID))
 	}

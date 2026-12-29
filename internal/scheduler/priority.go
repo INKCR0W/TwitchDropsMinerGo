@@ -77,10 +77,10 @@ func (s *Scheduler) computeWantedGames(now time.Time) []domain.Game {
 		return computeSmartWantedGames(campaigns, now, settings)
 	}
 
-	return computeLegacyWantedGames(campaigns, now, settings)
+	return computeSortedWantedGames(campaigns, now, settings)
 }
 
-func computeLegacyWantedGames(campaigns []*domain.DropsCampaign, now time.Time, settings config.Settings) []domain.Game {
+func computeSortedWantedGames(campaigns []*domain.DropsCampaign, now time.Time, settings config.Settings) []domain.Game {
 	if settings.PriorityMode != config.PriorityOnly {
 		switch settings.PriorityMode {
 		case config.EndingSoonest:

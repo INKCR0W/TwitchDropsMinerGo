@@ -25,7 +25,7 @@ func multiDropCampaign(t *testing.T, now time.Time, game domain.Game) *domain.Dr
 				StartsAt:        now.Add(-time.Hour),
 				EndsAt:          now.Add(5 * time.Hour),
 				RequiredMinutes: 30,
-				Benefits:        []domain.Benefit{{ID: "benefit-a", Name: "reward-a", Type: domain.BenefitTypeDirectEntitlement}},
+				Benefits:        []domain.Benefit{{ID: "benefit-a", Type: domain.BenefitTypeDirectEntitlement}},
 			},
 			{
 				ID:              "drop-b",
@@ -33,7 +33,7 @@ func multiDropCampaign(t *testing.T, now time.Time, game domain.Game) *domain.Dr
 				StartsAt:        now.Add(-time.Hour),
 				EndsAt:          now.Add(5 * time.Hour),
 				RequiredMinutes: 60,
-				Benefits:        []domain.Benefit{{ID: "benefit-b", Name: "reward-b", Type: domain.BenefitTypeDirectEntitlement}},
+				Benefits:        []domain.Benefit{{ID: "benefit-b", Type: domain.BenefitTypeDirectEntitlement}},
 			},
 		},
 	})

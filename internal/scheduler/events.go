@@ -72,20 +72,14 @@ func (s *Scheduler) onChannelChange(_, after domain.Channel) {
 }
 
 func (s *Scheduler) ensureUserTopics() error {
-	authSnapshot := s.authState.Snapshot()
-	userID := authSnapshot.UserID
+	userID := s.authState.Snapshot().UserID
 	if userID <= 0 {
 		return fmt.Errorf("认证状态缺少 user_id")
 	}
 
 	s.mu.Lock()
-	previousUserID := s.userTopicUserID
 	s.userTopicUserID = userID
 	s.mu.Unlock()
-
-	if previousUserID > 0 && previousUserID != userID {
-		s.pubsub.RemoveTopics(userTopicKeys(previousUserID)...)
-	}
 
 	dropTopic, err := pubsub.UserTopic(pubsub.TopicDrops, userID, s.handleDropEvent)
 	if err != nil {
@@ -96,20 +90,4 @@ func (s *Scheduler) ensureUserTopics() error {
 		return err
 	}
 	return s.pubsub.AddTopics(dropTopic, notificationTopic)
-}
-
-func userTopicKeys(userID int64) []string {
-	if userID <= 0 {
-		return nil
-	}
-
-	dropsKey, err := pubsub.TopicKey(pubsub.CategoryUser, pubsub.TopicDrops, userID)
-	if err != nil {
-		return nil
-	}
-	notificationsKey, err := pubsub.TopicKey(pubsub.CategoryUser, pubsub.TopicNotifications, userID)
-	if err != nil {
-		return []string{dropsKey}
-	}
-	return []string{dropsKey, notificationsKey}
 }

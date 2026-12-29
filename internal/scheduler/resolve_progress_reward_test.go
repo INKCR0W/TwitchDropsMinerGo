@@ -52,7 +52,7 @@ func TestRewardCampaignCompletesWithoutCurrentDrop(t *testing.T) {
 				RequiredMinutes:     5,
 				ExtraCurrentMinutes: 4,
 				Benefits: []domain.Benefit{
-					{ID: "builder-cape-benefit", Name: "Builder Cape", Type: domain.BenefitTypeDirectEntitlement},
+					{ID: "builder-cape-benefit", Type: domain.BenefitTypeDirectEntitlement},
 				},
 			},
 		},

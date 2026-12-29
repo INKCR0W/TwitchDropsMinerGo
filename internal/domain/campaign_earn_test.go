@@ -25,7 +25,7 @@ func TestCampaignCanEarnWithinAndSpecialEvents(t *testing.T) {
 				EndsAt:          now.Add(4 * time.Hour),
 				RequiredMinutes: 20,
 				Benefits: []Benefit{
-					{ID: "benefit-future", Name: "Future", Type: BenefitTypeDirectEntitlement},
+					{ID: "benefit-future", Type: BenefitTypeDirectEntitlement},
 				},
 			},
 		},
@@ -54,7 +54,7 @@ func TestCampaignCanEarnWithinAndSpecialEvents(t *testing.T) {
 				EndsAt:          now.Add(time.Hour),
 				RequiredMinutes: 10,
 				Benefits: []Benefit{
-					{ID: "benefit-special", Name: "Special", Type: BenefitTypeDirectEntitlement},
+					{ID: "benefit-special", Type: BenefitTypeDirectEntitlement},
 				},
 			},
 		},
@@ -95,7 +95,7 @@ func TestCampaignCanEarnOnAnyChannelForIRLGame(t *testing.T) {
 				EndsAt:          now.Add(time.Hour),
 				RequiredMinutes: 10,
 				Benefits: []Benefit{
-					{ID: "benefit-irl", Name: "IRL", Type: BenefitTypeDirectEntitlement},
+					{ID: "benefit-irl", Type: BenefitTypeDirectEntitlement},
 				},
 			},
 		},
@@ -138,7 +138,7 @@ func TestRewardCampaignBumpMinutesStopsAtRequiredMinutes(t *testing.T) {
 				EndsAt:          now.Add(time.Hour),
 				RequiredMinutes: 5,
 				Benefits: []Benefit{
-					{ID: "reward-benefit", Name: "Reward", Type: BenefitTypeDirectEntitlement},
+					{ID: "reward-benefit", Type: BenefitTypeDirectEntitlement},
 				},
 			},
 		},
@@ -192,7 +192,7 @@ func TestCampaignEarnableFrom(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			benefits := []Benefit{{ID: "benefit", Name: "Skin", Type: BenefitTypeDirectEntitlement}}
+			benefits := []Benefit{{ID: "benefit", Type: BenefitTypeDirectEntitlement}}
 			spec := CampaignSpec{ID: "campaign", Status: "ACTIVE", StartsAt: started, EndsAt: end, Drops: []TimedDropSpec{
 				{ID: "first", StartsAt: started, EndsAt: end, RequiredMinutes: 30, Benefits: benefits},
 				{ID: "second", StartsAt: soon, EndsAt: end, RequiredMinutes: 30, Benefits: benefits},
