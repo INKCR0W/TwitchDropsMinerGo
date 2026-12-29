@@ -42,10 +42,7 @@ func (s *Settings) Validate() error {
 	}
 
 	if s.WatchStallMinutes < 0 {
-		return fmt.Errorf("watch_stall_minutes 不能小于 0")
-	}
-	if s.WatchStallMinutes == 0 {
-		s.WatchStallMinutes = defaults.WatchStallMinutes
+		return fmt.Errorf("watch_stall_minutes 不能小于 0，0 表示不因停滞换台")
 	}
 
 	s.Log.Level = strings.ToLower(strings.TrimSpace(s.Log.Level))

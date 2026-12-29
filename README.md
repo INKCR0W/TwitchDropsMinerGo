@@ -48,6 +48,7 @@ Linux 上容器默认以 root 运行，`runtime/` 里的配置和日志要用 `s
 | `exclude` | 排除的游戏 |
 | `priority_mode` | 挂哪些游戏、按什么顺序，见下方 |
 | `enable_badges_emotes` | 是否参与徽章、表情活动，默认 `false` |
+| `watch_stall_minutes` | 连续多少分钟没有进度就换频道，默认 `10`，`0` 表示关闭 |
 | `proxy` | 代理地址，如 `http://127.0.0.1:7890` |
 
 `priority_mode` 的取值，后三种也会挂优先列表以外的游戏，优先列表在前：

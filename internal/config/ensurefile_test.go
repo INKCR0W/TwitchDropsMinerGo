@@ -180,6 +180,21 @@ func TestMissingFileIsCreatedWithDefaultsBesideBackup(t *testing.T) {
 	assertContent(t, path+".bak", backup)
 }
 
+func TestEnsureFileKeepsZeroWatchStallMinutes(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "settings.json")
+	settings := DefaultSettings()
+	settings.WatchStallMinutes = 0
+	if _, err := EnsureFile(path, settings); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, err := Load(path)
+	if err != nil || loaded.WatchStallMinutes != 0 {
+		t.Fatalf("写 0 应保留，表示关闭: %d, err=%v", loaded.WatchStallMinutes, err)
+	}
+}
+
 func writeFiles(t *testing.T, files map[string][]byte) {
 	t.Helper()
 	for path, content := range files {
