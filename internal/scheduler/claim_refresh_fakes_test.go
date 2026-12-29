@@ -25,6 +25,7 @@ type claimChainBackend struct {
 	firstDropFullAt time.Duration
 	refreshDelay    time.Duration // 库存数据取自刷新开始时，过这么久才返回
 	inventoryLag    time.Duration // 库存数据比实际情况落后多久
+	hidesClaimedID  bool          // 库存显示已领取后不再带认领 ID
 	claimDelay      time.Duration
 	inferredClaim   bool // 首次刷新没有进度数据，按奖励推断第一个掉宝已领取
 	nextUnlocked    bool // 第二个掉宝不用等第一个领取
@@ -86,6 +87,12 @@ func (b *claimChainBackend) setWithheld(withheld bool) {
 	b.withheld = withheld
 }
 
+func (b *claimChainBackend) setInventoryLag(lag time.Duration) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.inventoryLag = lag
+}
+
 func (b *claimChainBackend) failClaims(err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -117,6 +124,9 @@ func (b *claimChainBackend) campaignAt(at time.Duration) domain.CampaignSpec {
 		first.ClaimID = claimTestInstance
 	}
 	first.IsClaimed = b.claimedAt > 0 && b.claimedAt <= at
+	if first.IsClaimed && b.hidesClaimedID {
+		first.ClaimID = ""
+	}
 
 	startsAt, endsAt := b.startedAt.Add(-time.Hour), b.startedAt.Add(72*time.Hour)
 	spec := campaignSpecWithDrop("campaign-claim", domain.Game{ID: 1, Name: "Rust"}, startsAt, endsAt, nil, first)

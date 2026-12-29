@@ -55,6 +55,33 @@ func TestWithheldClaimWhileWatchingRequestsOneRefresh(t *testing.T) {
 	})
 }
 
+func TestConfirmedClaimSurvivesOlderInventory(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const claimedAt = 5 * time.Second
+		backend := &claimChainBackend{firstDropFullAt: claimedAt, hidesClaimedID: true}
+		scheduler := backend.start(t)
+
+		advanceClock(claimedAt)
+		backend.issueClaim()
+		if err := pushDropClaim(t, scheduler); err != nil {
+			t.Fatalf("处理认领推送失败: %v", err)
+		}
+		advanceClock(time.Minute)
+		claimedInventoryAt := backend.elapsed()
+		scheduler.Reload()
+		assertFirstDrop(t, scheduler, true)
+
+		advanceClock(time.Minute)
+		olderInventoryAt := backend.elapsed()
+		backend.setInventoryLag(olderInventoryAt - claimedAt + time.Second)
+		scheduler.Reload()
+		assertFirstDrop(t, scheduler, true)
+		backend.assertKeepsWatching(t, claimedAt)
+		backend.assertRequests(t, 1, 0, claimedInventoryAt, olderInventoryAt)
+	})
+}
+
 // newClaimingScheduler 返回正在观看频道 9 的调度器，活动在 Rust 频道上领取后还能继续，currentDrop 处理 CurrentDrop 查询
 func newClaimingScheduler(t *testing.T, currentDrop func(context.Context) (gql.Response, error)) (*Scheduler, *logBuffer) {
 	t.Helper()

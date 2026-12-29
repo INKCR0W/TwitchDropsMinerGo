@@ -163,20 +163,28 @@ func TestInferredClaimFollowsInventory(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		// 没有进度数据时，库存按奖励推断为已领取且不带认领 ID，挂过同活动的其他掉宝后才返回实际状态
-		inferred := true
+		inferred := domain.TimedDropSpec{ID: claimTestDropID, IsClaimed: true}
+		unclaimed := domain.TimedDropSpec{ID: claimTestDropID}
+		withheld := domain.TimedDropSpec{ID: claimTestDropID, ClaimID: claimTestInstance}
+
+		current := inferred
+		backend := &claimChainBackend{startedAt: time.Now(), withheld: true}
 		scheduler := startScheduler(t, newTestScheduler(t, testSchedulerOptions{
-			now: time.Now,
+			now:       time.Now,
+			gqlClient: &fakeGQLClient{doFunc: backend.Do},
 			refresher: &fakeRefresher{refreshFunc: func(context.Context, inventory.RefreshOptions) (inventory.Snapshot, error) {
 				now := time.Now()
-				drop := domain.TimedDropSpec{ID: claimTestDropID, IsClaimed: inferred}
-				return snapshotFromCampaigns(mustCampaign(t, campaignSpecWithDrop("campaign-claim", domain.Game{ID: 1, Name: "Rust"}, now.Add(-time.Hour), now.Add(time.Hour), nil, drop))), nil
+				return snapshotFromCampaigns(mustCampaign(t, campaignSpecWithDrop("campaign-claim", domain.Game{ID: 1, Name: "Rust"}, now.Add(-time.Hour), now.Add(time.Hour), nil, current))), nil
 			}},
 		}))
 		assertFirstDrop(t, scheduler, true)
 
-		inferred = false
-		scheduler.Reload()
-		assertFirstDrop(t, scheduler, false)
+		// 领取没有发放的掉宝，之后被误推断为已领取也不能一直保留
+		for _, current = range []domain.TimedDropSpec{unclaimed, withheld, inferred, unclaimed} {
+			scheduler.Reload()
+			assertFirstDrop(t, scheduler, current.IsClaimed)
+		}
+		backend.assertRequests(t, 1)
 	})
 }
 
