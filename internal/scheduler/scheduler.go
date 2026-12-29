@@ -124,6 +124,7 @@ type StatusSnapshot struct {
 	WatchingChannelID      int64
 	SelectedChannelID      int64
 	LastProgressAt         time.Time
+	WatchingSince          time.Time
 	LastError              string
 	ErrorSince             time.Time
 	Channels               []domain.Channel
@@ -168,6 +169,7 @@ type Scheduler struct {
 	selectedChannelID        int64
 	watchingChannelID        int64
 	lastProgressAt           time.Time // 最近一次真实进展，换台和停看都不清
+	watchingSince            time.Time // 从有频道可看算起，换台和换台前短暂的停看不影响，没有频道可看时清零
 	meter                    watchMeter
 	stalls                   map[int64]channelStall
 	unclaimedOutcomes        map[string]claimOutcome

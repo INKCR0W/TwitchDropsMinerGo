@@ -21,35 +21,30 @@ import (
 
 func TestRunServiceStopsOnCancellation(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		stopped := false
+		service := stubRunner{
+			run: func(ctx context.Context) error {
+				<-ctx.Done()
+				time.Sleep(time.Second)
+				stopped = true
+				return nil
+			},
+		}
 
-	stopped := make(chan struct{})
-	service := stubRunner{
-		run: func(ctx context.Context) error {
-			<-ctx.Done()
-			close(stopped)
-			return nil
-		},
-	}
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(time.Second, cancel)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func() {
-		time.Sleep(20 * time.Millisecond)
-		cancel()
-	}()
-
-	if err := runServiceWithTimeout(ctx, cancel, 200*time.Millisecond,
-		namedRunner{name: "应用状态持久化", runner: stubRunner{}},
-		namedRunner{name: "调度服务", runner: service},
-	); err != nil {
-		t.Fatalf("runServiceWithTimeout 返回错误: %v", err)
-	}
-
-	select {
-	case <-stopped:
-	case <-time.After(time.Second):
-		t.Fatal("服务在取消后未及时退出")
-	}
+		if err := runServiceWithTimeout(ctx, cancel, 5*time.Second,
+			namedRunner{name: "应用状态持久化", runner: stubRunner{}},
+			namedRunner{name: "调度服务", runner: service},
+		); err != nil {
+			t.Fatalf("runServiceWithTimeout 返回错误: %v", err)
+		}
+		if !stopped {
+			t.Fatal("应等调度服务停下再返回")
+		}
+	})
 }
 
 func TestRunServiceReturnsErrorOfWorkerExitingBeforeStop(t *testing.T) {

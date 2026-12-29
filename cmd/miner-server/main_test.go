@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -234,24 +235,44 @@ func TestBuildRuntimeObservationHealth(t *testing.T) {
 		name     string
 		auth     auth.Snapshot
 		snapshot scheduler.StatusSnapshot
-		healthy  bool
+		reason   string
 	}{
-		{name: "未登录立即不健康", auth: auth.Snapshot{}, healthy: false},
-		{name: "无错误健康", auth: loggedIn, healthy: true},
-		{name: "错误未超阈值仍健康", auth: loggedIn, snapshot: scheduler.StatusSnapshot{
-			LastError: "抖动", ErrorSince: now.Add(-time.Minute),
-		}, healthy: true},
-		{name: "错误超阈值不健康", auth: loggedIn, snapshot: scheduler.StatusSnapshot{
-			LastError: "持续失败", ErrorSince: now.Add(-6 * time.Minute),
-		}, healthy: false},
+		{name: "未登录立即不健康", reason: auth.ErrLoginRequired.Error()},
+		{name: "未登录先于其他原因", snapshot: scheduler.StatusSnapshot{
+			LastError: "持续失败", ErrorSince: now.Add(-time.Hour),
+		}, reason: auth.ErrLoginRequired.Error()},
+		{name: "刚启动", auth: loggedIn},
+		{name: "步骤失败不满时限", auth: loggedIn, snapshot: scheduler.StatusSnapshot{
+			LastError: "抖动", ErrorSince: now.Add(time.Second - stepFailureLimit),
+		}},
+		{name: "步骤失败满时限", auth: loggedIn, snapshot: scheduler.StatusSnapshot{
+			LastError: "持续失败", ErrorSince: now.Add(-stepFailureLimit), LastProgressAt: now.Add(-time.Hour),
+		}, reason: "持续失败"},
+		{name: "步骤失败但有进展", auth: loggedIn, snapshot: scheduler.StatusSnapshot{
+			LastError: "持续失败", ErrorSince: now.Add(-time.Hour), LastProgressAt: now.Add(time.Second - stepFailureLimit),
+		}},
+		{name: "步骤失败且进展停了满时限", auth: loggedIn, snapshot: scheduler.StatusSnapshot{
+			LastError: "持续失败", ErrorSince: now.Add(-time.Hour), LastProgressAt: now.Add(-stepFailureLimit),
+		}, reason: "持续失败"},
+		{name: "观看不满时限", auth: loggedIn, snapshot: scheduler.StatusSnapshot{
+			WatchingSince: now.Add(time.Second - noProgressLimit), LastProgressAt: now.Add(-5 * time.Hour),
+		}},
+		{name: "观看满时限", auth: loggedIn, snapshot: scheduler.StatusSnapshot{
+			WatchingSince: now.Add(-noProgressLimit),
+		}, reason: "没有任何进展"},
+		{name: "观看很久且有进展", auth: loggedIn, snapshot: scheduler.StatusSnapshot{
+			WatchingSince: now.Add(-5 * time.Hour), LastProgressAt: now.Add(time.Second - noProgressLimit),
+		}},
+		{name: "空闲很久", auth: loggedIn, snapshot: scheduler.StatusSnapshot{LastProgressAt: now.Add(-5 * time.Hour)}},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			observation := buildRuntimeObservation(config.DefaultSettings(), tc.auth, tc.snapshot, nil, now)
-			if observation.Healthy != tc.healthy {
-				t.Fatalf("Healthy 不匹配: got %v want %v", observation.Healthy, tc.healthy)
+			if observation.Healthy != (tc.reason == "") || observation.Healthy != (observation.LastError == "") ||
+				!strings.Contains(observation.LastError, tc.reason) {
+				t.Fatalf("健康结论不匹配: healthy=%v reason=%q，应包含 %q", observation.Healthy, observation.LastError, tc.reason)
 			}
 			if !observation.Heartbeat.Equal(now.Truncate(time.Minute)) {
 				t.Fatalf("Heartbeat 应截断到分钟: %v", observation.Heartbeat)

@@ -30,7 +30,7 @@ type persistedCookie struct {
 	Value    string    `json:"value"`
 	Path     string    `json:"path,omitempty"`
 	Domain   string    `json:"domain,omitempty"`
-	Expires  time.Time `json:"expires,omitempty"`
+	Expires  time.Time `json:"expires,omitzero"`
 	MaxAge   int       `json:"max_age,omitempty"`
 	Secure   bool      `json:"secure,omitempty"`
 	HTTPOnly bool      `json:"http_only,omitempty"`

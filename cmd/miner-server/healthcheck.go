@@ -1,17 +1,47 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
 	"twitchdropsminergo/internal/app"
+	"twitchdropsminergo/internal/auth"
 	"twitchdropsminergo/internal/runtime"
+	"twitchdropsminergo/internal/scheduler"
 	"twitchdropsminergo/internal/storage"
 )
 
-const healthcheckStaleAfter = 5 * time.Minute
+const (
+	healthcheckStaleAfter = 5 * time.Minute
+	stepFailureLimit      = 5 * time.Minute
+	// 有的进展要等定时刷新才看得到
+	noProgressLimit = scheduler.DefaultMaintenanceReload + 10*time.Minute
+)
+
+// unhealthyReason 返回不健康的原因，健康时为空。文字里写起点而不写时长，否则每次同步都会落盘
+func unhealthyReason(login auth.Snapshot, status scheduler.StatusSnapshot, now time.Time) string {
+	if login.UserID <= 0 {
+		return auth.ErrLoginRequired.Error()
+	}
+
+	// 有进展说明当时没有问题，从最近一次进展重新算起
+	stuckFor := func(problemSince time.Time, limit time.Duration) (string, bool) {
+		since := problemSince
+		if status.LastProgressAt.After(since) {
+			since = status.LastProgressAt
+		}
+		return since.Local().Format("2006-01-02 15:04 -07:00"), !problemSince.IsZero() && now.Sub(since) >= limit
+	}
+	if since, stuck := stuckFor(status.ErrorSince, stepFailureLimit); stuck {
+		return fmt.Sprintf("从 %s 起没有任何进展，调度步骤一直失败: %s", since, status.LastError)
+	}
+	if since, stuck := stuckFor(status.WatchingSince, noProgressLimit); stuck {
+		return fmt.Sprintf("从 %s 起一直有频道可看，但没有任何进展，具体原因见日志", since)
+	}
+	return ""
+}
 
 func runHealthcheck(runtimeDir string) int {
 	layout, err := runtime.ResolveLayout(runtimeDir)
@@ -41,16 +71,6 @@ func healthcheckState(state app.RuntimeState, now time.Time) error {
 		return nil
 	}
 
-	// 服务运行后会清空顶层错误，它存在时总比 Schedule 中的错误新
-	reason := strings.TrimSpace(state.LastError)
-	if reason == "" {
-		reason = strings.TrimSpace(state.Schedule.LastError)
-	}
-	if reason == "" && !state.Auth.LoggedIn {
-		reason = "等待 Twitch 登录授权"
-	}
-	if reason == "" {
-		reason = "未知原因"
-	}
-	return fmt.Errorf("不健康: %s", reason)
+	// 旧版本留下的状态文件可能没有原因
+	return fmt.Errorf("不健康: %s", cmp.Or(state.LastError, "未知原因"))
 }

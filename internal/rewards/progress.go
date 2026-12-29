@@ -15,8 +15,8 @@ type Progress struct {
 	CampaignID     string    `json:"campaign_id"`
 	DropID         string    `json:"drop_id"`
 	MinutesWatched int       `json:"minutes_watched"`
-	CompletedAt    time.Time `json:"completed_at,omitempty"`
-	ExpiresAt      time.Time `json:"expires_at,omitempty"`
+	CompletedAt    time.Time `json:"completed_at,omitzero"`
+	ExpiresAt      time.Time `json:"expires_at,omitzero"`
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 

@@ -112,7 +112,7 @@ func (s *Scheduler) runStep(ctx context.Context, step State) (State, error) {
 	case StateChannelSwitch:
 		return s.handleChannelSwitch(), nil
 	case StateIdle:
-		s.stopWatching(s.WatchingChannelID())
+		s.idle()
 	}
 	return noStep, nil
 }

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"twitchdropsminergo/internal/app"
-	"twitchdropsminergo/internal/auth"
 	"twitchdropsminergo/internal/runtime"
 	"twitchdropsminergo/internal/storage"
 )
@@ -74,29 +73,13 @@ func TestHealthcheckState(t *testing.T) {
 		{name: "心跳停止", mutate: func(s *app.RuntimeState) {
 			s.UpdatedAt = now.Add(-6 * time.Minute)
 		}, wantErr: "心跳"},
-		{name: "等待登录", mutate: func(s *app.RuntimeState) {
-			s.Healthy = false
-			s.Auth.LoggedIn = false
-		}, wantErr: "登录"},
-		{name: "调度错误", mutate: func(s *app.RuntimeState) {
-			s.Healthy = false
-			s.Schedule.LastError = "持续失败"
-		}, wantErr: "持续失败"},
-		{name: "未登录时的启动错误", mutate: func(s *app.RuntimeState) {
-			s.Healthy = false
-			s.Auth.LoggedIn = false
-			s.LastError = "代理拒绝连接"
-		}, wantErr: "代理拒绝连接"},
-		{name: "启动错误先于上次运行留下的调度错误", mutate: func(s *app.RuntimeState) {
+		{name: "说明原因", mutate: func(s *app.RuntimeState) {
 			s.Healthy = false
 			s.LastError = "代理拒绝连接"
-			s.Schedule.LastError = "持续失败"
 		}, wantErr: "代理拒绝连接"},
-		{name: "运行中登录失效", mutate: func(s *app.RuntimeState) {
+		{name: "旧版本没有写原因", mutate: func(s *app.RuntimeState) {
 			s.Healthy = false
-			s.Auth.LoggedIn = false
-			s.Schedule.LastError = auth.ErrLoginRequired.Error()
-		}, wantErr: auth.ErrLoginRequired.Error()},
+		}, wantErr: "未知原因"},
 	}
 
 	for _, tc := range cases {

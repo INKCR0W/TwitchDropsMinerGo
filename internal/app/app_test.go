@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"twitchdropsminergo/internal/config"
@@ -132,6 +133,46 @@ func TestRunPersistsLifecycleState(t *testing.T) {
 	if !store.state.LastStoppedAt.Equal(stop) {
 		t.Fatalf("LastStoppedAt 不匹配: %v", store.state.LastStoppedAt)
 	}
+}
+
+func TestRunClearsRecordedFailureAndKeepsLastHealthOnStop(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		store := &memoryStateStore{}
+		failed, err := New(Options{StateStore: store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := failed.RecordFailure(errors.New("代理拒绝连接")); err != nil {
+			t.Fatal(err)
+		}
+
+		restarted, err := New(Options{StateStore: store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reason := restarted.RuntimeState().LastError; reason != "代理拒绝连接" {
+			t.Fatalf("前置条件: 重启时应读到上次的失败原因: %q", reason)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- restarted.Run(ctx) }()
+		synctest.Wait()
+		if state := store.state; !state.Healthy || state.LastError != "" {
+			t.Fatalf("启动后应清空上次的失败: healthy=%v last_error=%q", state.Healthy, state.LastError)
+		}
+
+		if err := restarted.UpdateObservation(Observation{LastError: "没有进展"}); err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if state := store.state; state.Running || state.Healthy || state.LastError != "没有进展" {
+			t.Fatalf("停止后应保留最后的健康结论: %+v", state)
+		}
+	})
 }
 
 func TestNewFailsWhenStateLoadFails(t *testing.T) {

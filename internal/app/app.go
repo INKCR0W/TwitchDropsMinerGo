@@ -27,10 +27,10 @@ type RuntimeState struct {
 	Running       bool            `json:"running"`
 	Healthy       bool            `json:"healthy"`
 	LastError     string          `json:"last_error,omitempty"`
-	LastStartedAt time.Time       `json:"last_started_at,omitempty"`
-	LastStoppedAt time.Time       `json:"last_stopped_at,omitempty"`
-	UpdatedAt     time.Time       `json:"updated_at,omitempty"`
-	HeartbeatAt   time.Time       `json:"heartbeat_at,omitempty"`
+	LastStartedAt time.Time       `json:"last_started_at,omitzero"`
+	LastStoppedAt time.Time       `json:"last_stopped_at,omitzero"`
+	UpdatedAt     time.Time       `json:"updated_at,omitzero"`
+	HeartbeatAt   time.Time       `json:"heartbeat_at,omitzero"`
 	Auth          AuthStatus      `json:"auth"`
 	Schedule      ScheduleStatus  `json:"schedule"`
 	Settings      config.Settings `json:"settings"`
@@ -154,9 +154,6 @@ func (a *App) markStopped() error {
 	a.mu.Lock()
 	stamp := a.now().UTC()
 	a.state.Running = false
-	if strings.TrimSpace(a.state.LastError) == "" {
-		a.state.Healthy = true
-	}
 	a.state.LastStoppedAt = stamp
 	a.state.UpdatedAt = stamp
 	a.mu.Unlock()

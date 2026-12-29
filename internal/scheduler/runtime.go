@@ -131,6 +131,7 @@ func (s *Scheduler) StatusSnapshot() StatusSnapshot {
 		WatchingChannelID:      s.watchingChannelID,
 		SelectedChannelID:      s.selectedChannelID,
 		LastProgressAt:         s.lastProgressAt,
+		WatchingSince:          s.watchingSince,
 		Channels:               s.tracker.Channels(),
 		InventoryCampaignCount: len(s.snapshot.Campaigns),
 		InventoryDropCount:     len(s.snapshot.Drops),

@@ -13,10 +13,7 @@ import (
 	"twitchdropsminergo/internal/scheduler"
 )
 
-const (
-	defaultStateSyncInterval = time.Second
-	unhealthyErrorThreshold  = 5 * time.Minute
-)
+const defaultStateSyncInterval = time.Second
 
 type localStateTarget interface {
 	Settings() config.Settings
@@ -110,11 +107,10 @@ func buildRuntimeObservation(settings config.Settings, authSnapshot auth.Snapsho
 		_ = effectiveSettings.Validate()
 	}
 
-	healthy := authSnapshot.UserID > 0 &&
-		(schedulerSnapshot.LastError == "" || now.Sub(schedulerSnapshot.ErrorSince) < unhealthyErrorThreshold)
-
+	reason := unhealthyReason(authSnapshot, schedulerSnapshot, now)
 	observation := app.Observation{
-		Healthy:   healthy,
+		Healthy:   reason == "",
+		LastError: reason,
 		Heartbeat: now.Truncate(time.Minute),
 		Auth: app.AuthStatus{
 			LoggedIn: authSnapshot.UserID > 0,

@@ -18,6 +18,9 @@ func (s *Scheduler) watch(channelID int64) {
 		s.resetProgressAnnouncementsLocked()
 		s.meter = watchMeter{}
 	}
+	if s.watchingSince.IsZero() {
+		s.watchingSince = s.nowUTC()
+	}
 	s.mu.Unlock()
 
 	if changed {
@@ -46,6 +49,14 @@ func (s *Scheduler) stopWatching(channelID int64) {
 		s.logger.Info("停止观看频道", "channel_id", channelID)
 	}
 	s.signalWatch()
+}
+
+// idle 在没有频道可看时结束这一段观看
+func (s *Scheduler) idle() {
+	s.stopWatching(s.WatchingChannelID())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.watchingSince = time.Time{}
 }
 
 func (s *Scheduler) restartWatching() {
