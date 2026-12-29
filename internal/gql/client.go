@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"twitchdropsminergo/internal/httpclient"
@@ -49,6 +50,8 @@ type Client struct {
 	sleep           func(context.Context, time.Duration) error
 	logger          *slog.Logger
 	maxAttempts     int
+	missingMu       sync.Mutex
+	missingWarnAt   map[string]time.Time // 各处缺失下次可以告警的时刻
 }
 
 type Response struct {
@@ -131,6 +134,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 		sleep:           sleep,
 		logger:          logger,
 		maxAttempts:     maxAttempts,
+		missingWarnAt:   make(map[string]time.Time),
 	}, nil
 }
 

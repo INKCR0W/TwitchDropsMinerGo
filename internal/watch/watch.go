@@ -102,7 +102,7 @@ func (t *Tracker) fetchStreamPlaylistURL(ctx context.Context, channel domain.Cha
 	tokenCtx, cancel := context.WithTimeout(ctx, playbackTokenTimeout)
 	defer cancel()
 	response, err := t.gqlClient.Do(tokenCtx, operation)
-	if err != nil {
+	if gql.IsIncomplete(err, "streamPlaybackAccessToken.value", "streamPlaybackAccessToken.signature") {
 		return "", fmt.Errorf("获取播放凭据失败: %w", err)
 	}
 	token, err := nestedMap(response.Data, "data", "streamPlaybackAccessToken")

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"twitchdropsminergo/internal/domain"
+	"twitchdropsminergo/internal/gql"
 	"twitchdropsminergo/internal/inventory"
 )
 
@@ -41,19 +42,32 @@ func (d unclaimedDrop) failed(now time.Time, reason string) unclaimedDrop {
 	return d
 }
 
-// parseClaimOutcome 不看 isUserAccountConnected，徽章类掉宝领取成功时它也可能是 false
-func parseClaimOutcome(rewards map[string]any) claimOutcome {
+// parseClaimOutcome 解析领取结果，用得到的字段没查到时返回 queryErr
+// 不看 isUserAccountConnected，徽章类掉宝领取成功时它也可能是 false
+func parseClaimOutcome(response gql.Response, queryErr error) (claimOutcome, error) {
+	if gql.IsIncomplete(queryErr, "claimDropRewards.status") {
+		return claimOutcome{}, queryErr
+	}
+	data, err := asMap(response.Data, "data")
+	if err != nil {
+		return claimOutcome{}, err
+	}
+
+	rewards := optionalMap(data["claimDropRewards"])
 	outcome := claimOutcome{verdict: claimRejected, status: stringValue(rewards, "status")}
 	switch outcome.status {
 	case "DROP_INSTANCE_ALREADY_CLAIMED":
 		outcome.verdict = claimGranted
 	case "ELIGIBLE_FOR_ALL":
+		if gql.IsIncomplete(queryErr, "claimDropRewards.dropType.id") {
+			return claimOutcome{}, queryErr
+		}
 		outcome.verdict = claimGranted
 		if dropType, returned := rewards["dropType"]; returned && stringValue(optionalMap(dropType), "id") == "" {
 			outcome.verdict = claimWithheld
 		}
 	}
-	return outcome
+	return outcome, nil
 }
 
 // recordClaimOutcome 更新快照和未领到的记录，返回未领到的原因是否与上次相同

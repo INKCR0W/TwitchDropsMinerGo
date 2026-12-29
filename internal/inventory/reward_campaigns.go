@@ -2,10 +2,12 @@ package inventory
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"twitchdropsminergo/internal/domain"
+	"twitchdropsminergo/internal/gql"
 )
 
 const (
@@ -17,6 +19,12 @@ var rewardCampaignKeys = []string{
 	"rewardCampaignsAvailableToUser",
 	"rewardCampaigns",
 	"rewardCampaignsInProgress",
+}
+
+// rewardCampaignFields 是换算奖励活动时读取的字段，奖励只用第一个，它的名称、图片和活动的链接只用于显示
+var rewardCampaignFields = []string{
+	"id", "name", "game.id", "game.name", "game.displayName", "game.slug", "startsAt", "endsAt",
+	"unlockRequirements.minuteWatchedGoal", "rewards.0.id", "rewards.0.earnableUntil",
 }
 
 func rewardCampaignToDropCampaign(data map[string]any, now time.Time) (map[string]any, bool, error) {
@@ -207,29 +215,48 @@ func (r *Refresher) convertRewardCampaigns(campaigns []map[string]any, now time.
 	return payload
 }
 
-func collectRewardCampaigns(root map[string]any) ([]map[string]any, error) {
-	if len(root) == 0 {
-		return nil, nil
-	}
-
+// collectRewardCampaigns 收集 root 下查全的奖励活动，prefix 为 root 在响应中的路径。有没查全的时同时返回错误
+func collectRewardCampaigns(root map[string]any, prefix string, queryErr error) ([]map[string]any, error) {
 	var campaigns []map[string]any
+	var incomplete error
 	for _, key := range rewardCampaignKeys {
+		if gql.IsMissing(queryErr, prefix+key) {
+			incomplete = queryErr
+			continue
+		}
 		values, err := sliceFromMap(root, key)
 		if err != nil {
 			return nil, err
 		}
 		for index, value := range values {
+			path := fmt.Sprintf("%s%s.%d", prefix, key, index)
+			if gql.IsIncomplete(queryErr, gql.FieldPaths(path, rewardCampaignFields...)...) {
+				incomplete = queryErr
+				continue
+			}
 			if value == nil {
 				continue
 			}
-			campaign, err := asMap(value, fmt.Sprintf("%s[%d]", key, index))
+			campaign, err := asMap(value, path)
 			if err != nil {
 				return nil, err
 			}
 			campaigns = append(campaigns, campaign)
 		}
 	}
-	return campaigns, nil
+	return campaigns, incomplete
+}
+
+// addKnownRewardCampaigns 补上 known 中有而 campaigns 中没有的活动
+func addKnownRewardCampaigns(campaigns, known []map[string]any) []map[string]any {
+	for _, previous := range known {
+		if !slices.ContainsFunc(campaigns, func(campaign map[string]any) bool {
+			return stringValue(campaign, "id") == stringValue(previous, "id")
+		}) {
+			campaigns = append(campaigns, previous)
+		}
+	}
+	return campaigns
 }
 
 func isApplicableStatus(status string) bool {

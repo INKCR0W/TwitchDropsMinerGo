@@ -41,21 +41,23 @@ type statusFunc func(channelID int64, elapsed time.Duration) int
 // stallBackend 在 channelBackend 上按心跳累计观看时长，可以让某段时间不计进度，或让某类请求出错
 type stallBackend struct {
 	channelBackend
-	settings      config.Settings
-	uncounted     map[int64]outage  // 频道能播放但不计进度
-	frozen        map[string]outage // 活动换哪个频道都不计进度
-	idleSession   idleSession
-	usherStatus   statusFunc                                                           // 播放接口，nil 表示正常
-	chunkStatus   statusFunc                                                           // 视频分片，nil 表示正常
-	playbackFault func(channelID int64, elapsed time.Duration) (status int, err error) // 影响全部播放请求，nil 表示正常
-	disconnected  outage                                                               // 所有请求都失败
-	sessionOutage outage                                                               // 进度查询
-	tokenOutage   outage                                                               // 播放凭据
-	refreshOutage outage                                                               // 库存刷新
-	refreshDelay  time.Duration                                                        // 库存数据取自请求开始时
-	pushes        bool                                                                 // 推送分钟增长
-	chain         dropChain
-	clockJump     clockJump
+	settings         config.Settings
+	uncounted        map[int64]outage  // 频道能播放但不计进度
+	frozen           map[string]outage // 活动换哪个频道都不计进度
+	idleSession      idleSession
+	usherStatus      statusFunc                                                           // 播放接口，nil 表示正常
+	chunkStatus      statusFunc                                                           // 视频分片，nil 表示正常
+	playbackFault    func(channelID int64, elapsed time.Duration) (status int, err error) // 影响全部播放请求，nil 表示正常
+	disconnected     outage                                                               // 所有请求都失败
+	sessionOutage    outage                                                               // 进度查询
+	tokenOutage      outage                                                               // 播放凭据
+	refreshOutage    outage                                                               // 库存刷新
+	refreshDelay     time.Duration                                                        // 库存数据取自请求开始时
+	incomplete       []string                                                             // incompleteOutage 期间没查全的活动
+	incompleteOutage outage
+	pushes           bool // 推送分钟增长
+	chain            dropChain
+	clockJump        clockJump
 
 	watched map[string]time.Duration
 	claimed map[string]int
@@ -147,7 +149,14 @@ func (b *stallBackend) Refresh(ctx context.Context, _ inventory.RefreshOptions) 
 		}
 		campaigns = append(campaigns, campaign)
 	}
-	return snapshotFromCampaigns(campaigns...), sleepContext(ctx, b.refreshDelay)
+	var incomplete []string
+	if b.incompleteOutage.activeAt(b.elapsed()) {
+		incomplete = b.incomplete
+		campaigns = slices.DeleteFunc(campaigns, func(campaign *domain.DropsCampaign) bool { return slices.Contains(incomplete, campaign.ID) })
+	}
+	snapshot := snapshotFromCampaigns(campaigns...)
+	snapshot.Incomplete = incomplete
+	return snapshot, sleepContext(ctx, b.refreshDelay)
 }
 
 func (b *stallBackend) DoBatch(ctx context.Context, operations []gql.Operation) ([]gql.BatchResult, error) {

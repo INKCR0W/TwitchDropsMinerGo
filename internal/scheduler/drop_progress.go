@@ -117,16 +117,24 @@ func (s *Scheduler) discardEstimatesLocked() {
 }
 
 // creditRefreshedMinutesLocked 把新库存带来的分钟增长算作当前频道的进展，之后的查询看不到这部分增长。
-// 当前频道推进不了的活动不算，那是换台之前挂的；奖励活动的分钟只来自本地，也不算
-func (s *Scheduler) creditRefreshedMinutesLocked(snapshot inventory.Snapshot, watching *domain.Channel, now time.Time) {
-	s.discardEstimatesLocked()
-	for id, drop := range snapshot.Drops {
-		known := s.snapshot.Drops[id]
-		if known != nil && drop.RealCurrentMinutes > known.RealCurrentMinutes && !known.Campaign.IsRewardCampaign &&
-			known.Campaign.CanEarn(now, watching, s.settings.EnableBadgesEmotes, false) {
-			s.recordAdvanceLocked(known.Campaign, watching.ID, now)
+// 当前频道推进不了的活动不算，那是换台之前挂的；奖励活动的分钟只来自本地，也不算。
+// 返回频道上能推进的活动是否都查到了，Twitch 可能在给没查到的计时，这时不能断定没有进展
+func (s *Scheduler) creditRefreshedMinutesLocked(snapshot inventory.Snapshot, watching *domain.Channel, now time.Time) (answered bool) {
+	answered = true
+	for id, known := range s.snapshot.Campaigns {
+		if known.IsRewardCampaign || !known.CanEarn(now, watching, s.settings.EnableBadgesEmotes, false) {
+			continue
+		}
+		if snapshot.Unknown(id) {
+			answered = false
+		}
+		for _, drop := range known.Drops() {
+			if refreshed := snapshot.Drops[drop.ID]; refreshed != nil && refreshed.RealCurrentMinutes > drop.RealCurrentMinutes {
+				s.recordAdvanceLocked(known, watching.ID, now)
+			}
 		}
 	}
+	return answered
 }
 
 func (s *Scheduler) recordRewardPartialProgressLocked(campaign *domain.DropsCampaign, now time.Time) {

@@ -27,10 +27,10 @@ func missingField(path []any, field string) responseFailure {
 	return responseFailure{message: "service error", path: path}
 }
 
-// listedFields 返回列表条目中除 id 以外的字段，外加两个内部字段
+// listedFields 返回列表条目中除 id 和只用于显示的链接以外的字段，外加两个内部字段
 func listedFields() []string {
 	fields := slices.Sorted(maps.Keys(listedCampaign("any")))
-	fields = slices.DeleteFunc(fields, func(field string) bool { return field == "id" })
+	fields = slices.DeleteFunc(fields, func(field string) bool { return field == "id" || field == "accountLinkURL" })
 	return append(fields, "self.isAccountConnected", "game.displayName")
 }
 
@@ -101,7 +101,7 @@ func TestRefreshSkipsCampaignWithUnknownLinkState(t *testing.T) {
 	})
 
 	assertCompleteCampaigns(t, mustRefresh(t, refresher), "normal")
-	if !strings.Contains(logs.String(), "没有查到活动详情，跳过该活动") || !strings.Contains(logs.String(), "campaign=broken") {
+	if !strings.Contains(logs.String(), "部分活动没有查全") || !strings.Contains(logs.String(), "campaigns=[broken]") {
 		t.Fatalf("跳过活动时应告警并带上活动名: %s", logs.String())
 	}
 }

@@ -144,7 +144,6 @@ func TestFailedClaimRequestRetriesOnEveryRefresh(t *testing.T) {
 	}{
 		"网络错误":         {&claimBackend{linked: true, requestErr: errors.New("connection reset")}, "connection reset"},
 		"Twitch 服务端错误": {&claimBackend{linked: true, requestErr: &gql.RequestError{Message: "server error (claimDropRewards)"}}, "server error"},
-		"完整性校验失败":      {&claimBackend{linked: true, checkFailed: true}, "failed integrity check"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

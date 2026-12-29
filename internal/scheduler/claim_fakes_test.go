@@ -20,15 +20,14 @@ const (
 
 // claimBackend 模拟 Twitch 的库存和认领接口，只有关联账号后认领才会真正生效
 type claimBackend struct {
-	mu          sync.Mutex
-	linked      bool
-	absent      bool
-	noClaimID   bool
-	rejection   string
-	requestErr  error
-	checkFailed bool
-	claimed     bool
-	requests    int
+	mu         sync.Mutex
+	linked     bool
+	absent     bool
+	noClaimID  bool
+	rejection  string
+	requestErr error
+	claimed    bool
+	requests   int
 }
 
 func (b *claimBackend) update(change func(*claimBackend)) {
@@ -82,12 +81,6 @@ func (b *claimBackend) Do(_ context.Context, operation gql.Operation) (gql.Respo
 	b.requests++
 	if b.requestErr != nil {
 		return gql.Response{}, b.requestErr
-	}
-	if b.checkFailed {
-		return gql.Response{
-			Data:   map[string]any{"claimDropRewards": nil},
-			Errors: []gql.ResponseError{{Message: "failed integrity check", Path: []any{"claimDropRewards"}}},
-		}, nil
 	}
 	rewards := map[string]any{"status": b.rejection}
 	if b.rejection == "" {

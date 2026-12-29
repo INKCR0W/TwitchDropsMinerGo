@@ -55,8 +55,18 @@ func (s *Scheduler) stopWatching(channelID int64) {
 func (s *Scheduler) idle() {
 	s.stopWatching(s.WatchingChannelID())
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.watchingSince = time.Time{}
+	// 没有频道可看可能只是因为库存没查全，这时算出错，不能安静地等到定时刷新
+	startedUnknown := s.snapshot.StartedUnknown
+	if startedUnknown && s.lastRuntimeError == nil {
+		s.lastRuntimeError = errors.New("库存或已领奖励没有查全，不知道还有哪些活动可挂")
+		s.runtimeErrorSince = s.nowUTC()
+	}
+	s.mu.Unlock()
+
+	if startedUnknown {
+		s.requestStepAfter(StateInventoryFetch, s.errorRetryDelay)
+	}
 }
 
 func (s *Scheduler) restartWatching() {

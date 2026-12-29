@@ -90,6 +90,33 @@ func TestRequestErrorReportsMissingData(t *testing.T) {
 	}
 }
 
+func TestPathWildcardMatchesOneStep(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		missing, path       string
+		isMissing, isInside bool
+	}{
+		{"list.3.id", "list.*.id", true, true},
+		{"list.3", "list.*.id", true, true},
+		{"list", "list.*.id", true, true},
+		{"list.3.id.x", "list.*.id", false, true},
+		{"list.3.name", "list.*.id", false, false},
+		{"list.3.items.0.id", "list.*.id", false, false},
+		{"list.3.items.0.id", "list.*.items.*.id", true, true},
+		{"other.3.id", "list.*.id", false, false},
+		{"list.3.id", "list.*", false, true},
+	} {
+		err := &RequestError{Missing: []string{test.missing}}
+		if got := IsMissing(err, test.path); got != test.isMissing {
+			t.Errorf("%s 出错时 IsMissing(%s) 不匹配: got=%t want=%t", test.missing, test.path, got, test.isMissing)
+		}
+		if got := IsIncomplete(err, test.path); got != test.isInside {
+			t.Errorf("%s 出错时 IsIncomplete(%s) 不匹配: got=%t want=%t", test.missing, test.path, got, test.isInside)
+		}
+	}
+}
+
 func TestOnlyRequestErrorsLeaveUsableData(t *testing.T) {
 	t.Parallel()
 

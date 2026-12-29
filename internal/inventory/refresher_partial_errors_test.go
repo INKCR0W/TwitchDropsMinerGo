@@ -17,15 +17,6 @@ const (
 	testRewardDropID     = "reward:8659c1c1-5926-11f1-a66f-0a58a9feac02"
 )
 
-func mustRefresh(t *testing.T, refresher *Refresher) Snapshot {
-	t.Helper()
-	snapshot, err := refresher.Refresh(t.Context(), RefreshOptions{})
-	if err != nil {
-		t.Fatalf("Refresh 返回错误: %v", err)
-	}
-	return snapshot
-}
-
 func assertCompleteCampaigns(t *testing.T, snapshot Snapshot, want ...string) {
 	t.Helper()
 	got := campaignIDs(snapshot.Inventory)
@@ -77,10 +68,6 @@ func TestRefreshFailsWhenRequiredDataIsMissing(t *testing.T) {
 		"活动条目出错使列表为 null":    {"campaigns", responseFailure{message: "service error", path: []any{"currentUser", "dropCampaigns", 0, "id"}, null: campaigns}},
 		"用户信息出错":             {"campaigns", responseFailure{message: "server error", path: []any{"currentUser"}}},
 		"进行中的活动":             {"inventory", responseFailure{message: "server error", path: []any{"currentUser", "inventory", "dropCampaignsInProgress"}}},
-		"已领奖励":               {"inventory", responseFailure{message: "server error", path: []any{"currentUser", "inventory", "gameEventDrops"}}},
-		"进行中的一个活动":           {"inventory", responseFailure{message: "server error", path: []any{"currentUser", "inventory", "dropCampaignsInProgress", 0}}},
-		"掉宝的进度和领取状态":         {"inventory", responseFailure{message: "server error", path: []any{"currentUser", "inventory", "dropCampaignsInProgress", 0, "timeBasedDrops", 0, "self"}}},
-		"一项已领奖励":             {"inventory", responseFailure{message: "server error", path: []any{"currentUser", "inventory", "gameEventDrops", 0}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -116,10 +103,13 @@ func TestRefreshKeepsRewardCampaignsWhenUnusedFieldFails(t *testing.T) {
 
 func TestRefreshReusesRewardCampaignsWhenQueryFails(t *testing.T) {
 	t.Parallel()
-	for name, path := range map[string][]any{
-		"整个列表": {"rewardCampaignsAvailableToUser"},
-		"其中一项": {"rewardCampaignsAvailableToUser", 0, "game"},
-		"用户数据": {"currentUser"},
+	for name, test := range map[string]struct {
+		path  []any
+		found []string
+	}{
+		"整个列表": {[]any{"rewardCampaignsAvailableToUser"}, []string{"campaign-1"}},
+		"其中一项": {[]any{"rewardCampaignsAvailableToUser", 0, "game"}, []string{"campaign-1"}},
+		"用户数据": {[]any{"currentUser"}, []string{"campaign-1", testRewardCampaignID}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -127,14 +117,14 @@ func TestRefreshReusesRewardCampaignsWhenQueryFails(t *testing.T) {
 			setFailed := func(now time.Time) {
 				twitch.update(func(f *fakeTwitch) {
 					f.now = now
-					f.failures = map[string][]responseFailure{"rewards": {{message: "service error", path: path}}}
+					f.failures = map[string][]responseFailure{"rewards": {{message: "service error", path: test.path}}}
 				})
 			}
 
 			startsAt := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
 			setFailed(startsAt)
 			twitch.update(func(f *fakeTwitch) { f.rewards = []any{builderCapeRewardCampaignMap()} })
-			assertCompleteCampaigns(t, mustRefresh(t, refresher), "campaign-1")
+			assertCampaigns(t, mustRefresh(t, refresher), test.found...)
 
 			twitch.update(func(f *fakeTwitch) { f.failures = nil })
 			if campaign := mustRefresh(t, refresher).Campaigns[testRewardCampaignID]; campaign == nil {

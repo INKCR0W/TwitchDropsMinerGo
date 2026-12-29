@@ -1,8 +1,10 @@
 package inventory
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"sync"
@@ -10,76 +12,81 @@ import (
 	"twitchdropsminergo/internal/gql"
 )
 
-// buildCampaign 读取的活动字段，detailOnlyFields 不能指望由活动列表提供
-var (
-	listedCampaignFields = []string{"name", "game", "self", "accountLinkURL", "startAt", "endAt", "status"}
-	detailOnlyFields     = []string{"allow", "timeBasedDrops", "game.slug"}
-)
+// combineCampaigns 查询活动详情，与库存和列表合并，返回查全的活动和没查全的活动 ID
+func (r *Refresher) combineCampaigns(ctx context.Context, userID int64, started startedCampaigns, listed map[string]campaignPart) (map[string]any, []string, error) {
+	var listedIDs, startedIDs []string
+	for _, id := range slices.Sorted(maps.Keys(listed)) {
+		if listed[id].mayBeApplicable() {
+			listedIDs = append(listedIDs, id)
+		}
+	}
+	for id, part := range started.parts {
+		if len(part.missing) > 0 && !slices.Contains(listedIDs, id) {
+			startedIDs = append(startedIDs, id)
+		}
+	}
+	details, err := r.fetchCampaignDetails(ctx, userID, listedIDs, startedIDs)
+	if err != nil {
+		return nil, nil, err
+	}
 
-// fetchCampaignDetails 查询各活动的详情并与列表和库存数据合并，个别活动没查到时使用已有的数据，全部没查到时返回错误
-func (r *Refresher) fetchCampaignDetails(ctx context.Context, userID int64, inventoryPayload map[string]any, availableCampaigns []campaignEnvelope) (map[string]any, error) {
-	results, err := r.requestCampaignDetails(ctx, userID, availableCampaigns)
+	ids := slices.AppendSeq(listedIDs, maps.Keys(started.parts))
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	campaigns := make(map[string]any, len(ids))
+	var incomplete, names []string
+	var cause error
+	for _, id := range ids {
+		startedPart, isStarted := started.parts[id]
+		merged, complete, err := mergeCampaign(startedPart, listed[id], details[id])
+		if err != nil {
+			return nil, nil, fmt.Errorf("合并活动数据失败: %w", err)
+		}
+		switch {
+		case !complete, slices.Contains(startedPart.missing, progressField), !started.complete && !startedPart.hasProgress():
+			incomplete = append(incomplete, id)
+			names = append(names, cmp.Or(stringValue(merged, "name"), id))
+			cause = cmp.Or(cause, details[id].err, startedPart.err, listed[id].err)
+		case isStarted, isApplicableStatus(stringValue(merged, "status")):
+			campaigns[id] = merged
+		}
+	}
+	if len(incomplete) > 0 || !started.complete {
+		r.logger.Warn("部分活动没有查全，沿用上次的数据，没有上次数据的先跳过", "campaigns", names, "inventory_complete", started.complete, "error", cause)
+	}
+	return campaigns, incomplete, nil
+}
+
+// fetchCampaignDetails 查询活动详情，列表中的活动一个都没有查到时返回错误
+func (r *Refresher) fetchCampaignDetails(ctx context.Context, userID int64, listedIDs, startedIDs []string) (map[string]campaignPart, error) {
+	ids := slices.Concat(listedIDs, startedIDs)
+	results, err := r.requestCampaignDetails(ctx, userID, ids)
 	if err != nil {
 		return nil, fmt.Errorf("请求 CampaignDetails 失败: %w", err)
 	}
 
-	details := make([]map[string]any, len(results))
-	failures := make([]error, len(results))
-	for index, result := range results {
-		campaign := availableCampaigns[index]
-		details[index], failures[index] = parseCampaignDetail(campaign, result)
-		if failures[index] == nil && result.Err != nil {
-			r.logger.Debug("活动详情没有查全，缺少的字段列表里已有或用不到", "campaign_id", campaign.ID, "error", result.Err)
+	details := make(map[string]campaignPart, len(ids))
+	for index, id := range ids {
+		user, _ := nestedValue(results[index].Response.Data, "user")
+		detail := optionalMap(optionalMap(user)["dropCampaign"])
+		if stringValue(detail, "id") != id || gql.IsMissing(results[index].Err, "user.dropCampaign") {
+			detail = nil
 		}
+		details[id] = newCampaignPart(detail, "user.dropCampaign", results[index].Err)
 	}
-	if len(results) > 0 && !slices.Contains(failures, nil) {
-		return nil, fmt.Errorf("%d 个活动的详情都没有查到: %w", len(results), failures[0])
+	if len(listedIDs) > 0 && !slices.ContainsFunc(listedIDs, func(id string) bool { return details[id].data != nil }) {
+		return nil, fmt.Errorf("%d 个活动的详情都没有查到: %w", len(listedIDs), details[listedIDs[0]].err)
 	}
-
-	complete := make(map[string]map[string]any, len(availableCampaigns))
-	campaigns := make(map[string]any, len(availableCampaigns))
-	for index, campaign := range availableCampaigns {
-		detail := details[index]
-		if err := failures[index]; err != nil {
-			logger := r.logger.With("campaign_id", campaign.ID, "campaign", stringValue(campaign.Data, "name"), "error", err)
-			previous, known := r.knownCampaigns[campaign.ID]
-			_, started := inventoryPayload[campaign.ID]
-			switch {
-			case known:
-				logger.Warn("没有查到活动详情，沿用上次的数据")
-				detail = previous
-			case started:
-				logger.Warn("没有查到活动详情，使用库存中的数据")
-				campaigns[campaign.ID] = campaign.Data
-				continue
-			default:
-				logger.Warn("没有查到活动详情，跳过该活动")
-				continue
-			}
-		}
-
-		merged, err := mergeMaps(campaign.Data, detail)
-		if err != nil {
-			return nil, fmt.Errorf("合并 Campaigns 与 CampaignDetails 数据失败: %w", err)
-		}
-		complete[campaign.ID] = merged
-		// 列表没有查到状态的活动，到这里才知道是否已经结束
-		if isApplicableStatus(stringValue(merged, "status")) {
-			campaigns[campaign.ID] = merged
-		}
-	}
-	r.knownCampaigns = complete
-
-	return mergeMaps(inventoryPayload, campaigns)
+	return details, nil
 }
 
-// requestCampaignDetails 分批并发请求，返回的结果与 campaigns 一一对应
-func (r *Refresher) requestCampaignDetails(ctx context.Context, userID int64, campaigns []campaignEnvelope) ([]gql.BatchResult, error) {
-	operations := make([]gql.Operation, 0, len(campaigns))
-	for _, campaign := range campaigns {
+// requestCampaignDetails 分批并发请求，返回的结果与 ids 一一对应
+func (r *Refresher) requestCampaignDetails(ctx context.Context, userID int64, ids []string) ([]gql.BatchResult, error) {
+	operations := make([]gql.Operation, 0, len(ids))
+	for _, id := range ids {
 		operation, err := gql.MustLookup(gql.OperationCampaignDetails).WithVariables(map[string]any{
 			"channelLogin": strconv.FormatInt(userID, 10),
-			"dropID":       campaign.ID,
+			"dropID":       id,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("构造请求失败: %w", err)
@@ -87,7 +94,7 @@ func (r *Refresher) requestCampaignDetails(ctx context.Context, userID int64, ca
 		operations = append(operations, operation)
 	}
 
-	ctx, cancel := context.WithCancelCause(ctx)
+	queryCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 
 	results := make([]gql.BatchResult, len(operations))
@@ -95,7 +102,7 @@ func (r *Refresher) requestCampaignDetails(ctx context.Context, userID int64, ca
 	for start := 0; start < len(operations); start += r.chunkSize {
 		end := min(start+r.chunkSize, len(operations))
 		wait.Go(func() {
-			chunk, err := r.gqlClient.DoBatch(ctx, operations[start:end])
+			chunk, err := r.gqlClient.DoBatch(queryCtx, operations[start:end])
 			if err != nil {
 				cancel(err)
 				return
@@ -105,31 +112,9 @@ func (r *Refresher) requestCampaignDetails(ctx context.Context, userID int64, ca
 	}
 	wait.Wait()
 
-	return results, context.Cause(ctx)
-}
-
-func parseCampaignDetail(campaign campaignEnvelope, result gql.BatchResult) (map[string]any, error) {
-	for _, field := range slices.Concat(campaign.Missing, detailOnlyFields) {
-		if gql.IsIncomplete(result.Err, "user.dropCampaign."+field) {
-			return nil, result.Err
-		}
+	// 调用方取消时的原因不一定满足 errors.Is(err, context.Canceled)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
-
-	value, err := nestedValue(result.Response.Data, "user", "dropCampaign")
-	if err != nil {
-		return nil, fmt.Errorf("解析 CampaignDetails 响应失败: %w", err)
-	}
-	detail, err := asMap(value, "CampaignDetails.user.dropCampaign")
-	if err != nil {
-		return nil, err
-	}
-	if id := stringValue(detail, "id"); id != campaign.ID {
-		return nil, fmt.Errorf("CampaignDetails 返回了其他活动: %q", id)
-	}
-	for _, field := range campaign.Missing {
-		if isNilValue(detail[field]) {
-			return nil, fmt.Errorf("活动列表和详情都没有 %s", field)
-		}
-	}
-	return detail, nil
+	return results, context.Cause(queryCtx)
 }

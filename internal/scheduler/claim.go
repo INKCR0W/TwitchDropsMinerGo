@@ -59,19 +59,7 @@ func (s *Scheduler) requestDropClaim(ctx context.Context, claimID string) (claim
 	}
 
 	response, err := s.gqlClient.Do(ctx, operation)
-	if err != nil {
-		return claimOutcome{}, err
-	}
-
-	data, err := asMap(response.Data, "data")
-	if err != nil {
-		return claimOutcome{}, err
-	}
-	rewards := optionalMap(data["claimDropRewards"])
-	if rewards == nil && len(response.Errors) > 0 {
-		return claimOutcome{}, fmt.Errorf("ClaimDrop 返回错误: %s", response.Errors[0].Message)
-	}
-	return parseClaimOutcome(rewards), nil
+	return parseClaimOutcome(response, err)
 }
 
 func (s *Scheduler) processDropClaim(ctx context.Context, message dropEventMessage) error {

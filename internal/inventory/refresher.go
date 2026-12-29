@@ -44,6 +44,10 @@ type Snapshot struct {
 	Campaigns           map[string]*domain.DropsCampaign
 	Drops               map[string]*domain.TimedDrop
 	MaintenanceTriggers []time.Time
+	// Incomplete 是这次没查全的活动 ID
+	Incomplete []string
+	// StartedUnknown 表示库存没查全，这次没查到的活动都可能已有进度或已领取
+	StartedUnknown bool
 }
 
 type Refresher struct {
@@ -55,9 +59,7 @@ type Refresher struct {
 	rewardProgressMinutes map[string]int
 	now                   func() time.Time
 	chunkSize             int
-	// 最近一次查到的数据，只在 Refresh 中读写，其中活动只存列表与详情合并后完整的
-	knownCampaigns  map[string]map[string]any
-	rewardCampaigns []map[string]any
+	rewardCampaigns       []map[string]any // 最近一次查到的，只在 Refresh 中读写
 }
 
 func NewRefresher(options Options) (*Refresher, error) {
@@ -172,40 +174,41 @@ func (r *Refresher) Refresh(ctx context.Context, options RefreshOptions) (Snapsh
 	}
 	now := r.now().UTC()
 
-	inventoryPayload, claimedBenefits, err := r.fetchInventoryPayload(ctx)
+	started, err := r.fetchStartedCampaigns(ctx)
 	if err != nil {
 		return Snapshot{}, err
 	}
 
-	availableCampaigns, err := r.fetchAvailableCampaigns(ctx)
+	listed, err := r.fetchListedCampaigns(ctx)
 	if err != nil {
 		return Snapshot{}, err
 	}
 
-	mergedPayload, err := r.fetchCampaignDetails(ctx, authSnapshot.UserID, inventoryPayload, availableCampaigns)
+	mergedPayload, incomplete, err := r.combineCampaigns(ctx, authSnapshot.UserID, started, listed)
 	if err != nil {
 		return Snapshot{}, err
 	}
 
 	rewardCampaigns, err := r.fetchRewardCampaigns(ctx)
-	switch {
-	case ctx.Err() != nil:
+	if ctx.Err() != nil {
 		return Snapshot{}, ctx.Err()
-	case err != nil:
-		r.logger.Warn("没有查到奖励活动，沿用上次的数据", "campaign_count", len(r.rewardCampaigns), "error", err)
-	default:
-		r.rewardCampaigns = rewardCampaigns
 	}
+	if err != nil {
+		r.logger.Warn("奖励活动没有查全，其余沿用上次的数据", "found_count", len(rewardCampaigns), "known_count", len(r.rewardCampaigns), "error", err)
+		rewardCampaigns = addKnownRewardCampaigns(rewardCampaigns, r.rewardCampaigns)
+	}
+	r.rewardCampaigns = rewardCampaigns
 	mergedPayload, err = mergeMaps(mergedPayload, r.convertRewardCampaigns(r.rewardCampaigns, now))
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("合并 RewardCampaigns 数据失败: %w", err)
 	}
 
-	campaigns, err := buildCampaigns(mergedPayload, claimedBenefits, r.logger)
+	campaigns, err := buildCampaigns(mergedPayload, started.claimedBenefits, r.logger)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	sortCampaigns(campaigns, now, options.EnableBadgesEmotes)
 
-	return buildSnapshot(campaigns, now, options), nil
+	snapshot := buildSnapshot(campaigns, now, options)
+	snapshot.Incomplete, snapshot.StartedUnknown = incomplete, !started.complete
+	return snapshot, nil
 }

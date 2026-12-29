@@ -69,11 +69,7 @@ func (t *Tracker) SyncChannels(ctx context.Context, channelIDs ...int64) error {
 		pendingDrops := make([]channelSpec, 0, len(chunk))
 		for index, result := range results {
 			spec := chunk[index]
-			if result.Err != nil {
-				failures[spec.ID] = result.Err
-				continue
-			}
-			channel, err := parseGetStreamInfoResponse(spec, result.Response)
+			channel, err := parseGetStreamInfoResponse(spec, result.Response, result.Err)
 			if err != nil {
 				failures[spec.ID] = err
 				continue

@@ -37,12 +37,11 @@ func (s *Scheduler) handleChannelsCleanup() State {
 func (s *Scheduler) handleChannelsFetch(ctx context.Context) (State, error) {
 	aclChannels, directories := s.channelSources()
 	found := make(map[int64]bool)
-	err := errors.Join(
-		s.queryACLChannels(ctx, aclChannels, found),
-		s.queryDirectories(ctx, directories, found),
-	)
+	aclErr := s.queryACLChannels(ctx, aclChannels, found)
+	skipped, directoryErr := s.queryDirectories(ctx, directories, found)
+	err := errors.Join(aclErr, directoryErr)
 	s.keepWatchingChannel(ctx, found)
-	s.pruneChannels(found, err == nil)
+	s.pruneChannels(found, err == nil && !skipped)
 
 	channels := s.tracker.Channels()
 	s.logChannelsFetchSummary(channels)
@@ -107,9 +106,9 @@ func (s *Scheduler) queryACLChannels(ctx context.Context, channels map[int64]dom
 	return nil
 }
 
-// queryDirectories 分批查询目录，把列出的频道交给跟踪器并记入 found。
+// queryDirectories 分批查询目录，把列出的频道交给跟踪器并记入 found，返回是否跳过了没查全的条目。
 // 整批失败时不再查剩下的，继续查多半也要等到请求超时，会一直选不了台
-func (s *Scheduler) queryDirectories(ctx context.Context, directories []gameDirectory, found map[int64]bool) error {
+func (s *Scheduler) queryDirectories(ctx context.Context, directories []gameDirectory, found map[int64]bool) (skipped bool, err error) {
 	var failures []error
 	for len(directories) > 0 {
 		batch := directories[:min(len(directories), directoryBatchSize)]
@@ -121,11 +120,12 @@ func (s *Scheduler) queryDirectories(ctx context.Context, directories []gameDire
 			break
 		}
 		for index, result := range results {
-			channels, err := parseDirectory(result.Response, batch[index].dropsEnabled)
-			if err = cmp.Or(result.Err, err); err != nil {
+			channels, skippedAny, err := parseDirectory(result, batch[index].dropsEnabled)
+			if err != nil {
 				failures = append(failures, fmt.Errorf("查询 %s 的频道目录失败: %w", gameName(batch[index].game), err))
 				continue
 			}
+			skipped = skipped || skippedAny
 			for _, channel := range channels {
 				s.tracker.AddChannel(channel, startedAt)
 				found[channel.ID] = true
@@ -133,7 +133,7 @@ func (s *Scheduler) queryDirectories(ctx context.Context, directories []gameDire
 		}
 		directories = directories[len(batch):]
 	}
-	return errors.Join(failures...)
+	return skipped, errors.Join(failures...)
 }
 
 // keepWatchingChannel 单独查询掉出目录前几名的当前频道，仍在播就继续保留

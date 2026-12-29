@@ -1,8 +1,10 @@
 package inventory
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -46,6 +48,41 @@ func TestRefreshHandlesFailedCampaignDetail(t *testing.T) {
 	}
 }
 
+func TestIncompleteCampaignWarningExplainsCause(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		failure responseFailure
+		want    string
+	}{
+		{responseFailure{message: "failed integrity check"}, "failed integrity check"},
+		{responseFailure{null: []any{"user", "dropCampaign"}}, "响应中没有活动"},
+	} {
+		twitch, refresher := newFakeTwitch(t, "broken", "normal")
+		var logs bytes.Buffer
+		refresher.logger = slog.New(slog.NewTextHandler(&logs, nil))
+		twitch.fail("broken", test.failure)
+
+		mustRefresh(t, refresher)
+		if !strings.Contains(logs.String(), test.want) {
+			t.Errorf("告警应说明原因 %q: %s", test.want, logs.String())
+		}
+	}
+}
+
+// 不带路径的错误表示全部数据不可用，附带的数据不能当成查到了
+func TestRefreshFailsWhenNoDetailIsUsable(t *testing.T) {
+	t.Parallel()
+	twitch, refresher := newFakeTwitch(t, "campaign-1", "campaign-2")
+	failure := []responseFailure{{message: "failed integrity check", null: []any{"user", "dropCampaign", "owner"}}}
+	twitch.update(func(f *fakeTwitch) {
+		f.failures = map[string][]responseFailure{"campaign-1": failure, "campaign-2": failure}
+	})
+
+	if _, err := refresher.Refresh(t.Context(), RefreshOptions{}); err == nil || !strings.Contains(err.Error(), "2 个活动的详情都没有查到") {
+		t.Fatalf("应刷新失败，实际得到 %v", err)
+	}
+}
+
 func TestRefreshForgetsDetailOfDelistedCampaign(t *testing.T) {
 	t.Parallel()
 	twitch, refresher := newFakeTwitch(t, "broken", "normal")
@@ -68,6 +105,7 @@ func TestRefreshKeepsStartedCampaignWhenDetailFails(t *testing.T) {
 	delete(started, "game")
 	twitch.update(func(f *fakeTwitch) {
 		f.inProgress = []any{started}
+		f.listHasSlug = true
 		f.failures = map[string][]responseFailure{"started": {{message: "service error", path: []any{"user", "dropCampaign"}}}}
 	})
 
@@ -78,29 +116,6 @@ func TestRefreshKeepsStartedCampaignWhenDetailFails(t *testing.T) {
 	}
 	if game := snapshot.Campaigns["started"].Game; game.ID != 7 {
 		t.Fatalf("库存里缺少的字段应由活动列表补上: %+v", game)
-	}
-}
-
-func TestRefreshDoesNotStoreProgressInReusedDetail(t *testing.T) {
-	t.Parallel()
-	twitch, refresher := newFakeTwitch(t, "campaign-1", "campaign-2")
-	mustRefresh(t, refresher)
-
-	twitch.update(func(f *fakeTwitch) {
-		f.failures = map[string][]responseFailure{"campaign-1": {{message: "service error", path: []any{"user", "dropCampaign"}}}}
-	})
-	for _, minutes := range []int{12, 0} {
-		twitch.update(func(f *fakeTwitch) {
-			f.inProgress = []any{}
-			if minutes > 0 {
-				f.inProgress = []any{startedCampaign("campaign-1", minutes)}
-			}
-		})
-		snapshot := mustRefresh(t, refresher)
-		assertCompleteCampaigns(t, snapshot, "campaign-1", "campaign-2")
-		if got := snapshot.Drops["campaign-1-first"].RealCurrentMinutes; got != minutes {
-			t.Fatalf("进度应只来自本次库存: got=%d want=%d", got, minutes)
-		}
 	}
 }
 
@@ -167,5 +182,23 @@ func TestRefreshFailsWhenDetailRequestFails(t *testing.T) {
 
 	if _, err := refresher.Refresh(t.Context(), RefreshOptions{}); !errors.Is(err, requestErr) {
 		t.Fatalf("活动详情请求失败时应刷新失败，实际为 %v", err)
+	}
+}
+
+func TestRefreshReportsCancellationDuringDetailQuery(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	_, refresher := newFakeTwitch(t, "campaign-1")
+	refresher.gqlClient = &fakeGQLClient{
+		doFunc: refresher.gqlClient.Do,
+		doBatchFunc: func(ctx context.Context, _ []gql.Operation) ([]gql.Response, error) {
+			cancel(errors.New("interrupt signal received"))
+			return nil, ctx.Err()
+		},
+	}
+
+	if _, err := refresher.Refresh(ctx, RefreshOptions{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("停止时应返回取消错误，实际为 %v", err)
 	}
 }

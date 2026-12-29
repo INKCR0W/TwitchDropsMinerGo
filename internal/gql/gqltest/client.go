@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,6 +67,19 @@ func NewClient(t *testing.T, reply func(gql.Operation) gql.Response) *gql.Client
 		t.Fatalf("创建 GQL 客户端失败: %v", err)
 	}
 	return client
+}
+
+// ErrorAt 返回出错位置为 path 的响应错误，路径中的数字是列表下标，客户端会把该处的数据置空
+func ErrorAt(message, path string) gql.ResponseError {
+	var steps []any
+	for step := range strings.SplitSeq(path, ".") {
+		if index, err := strconv.Atoi(step); err == nil {
+			steps = append(steps, index)
+		} else {
+			steps = append(steps, step)
+		}
+	}
+	return gql.ResponseError{Message: message, Path: steps}
 }
 
 func decode[T any](t *testing.T, body []byte) T {

@@ -19,21 +19,40 @@ type responseFailure struct {
 }
 
 // fakeTwitch 模拟 Twitch 的库存接口，failures 的键为 inventory、campaigns、rewards 或活动 ID，
-// detailStatus 不为空时替换活动详情里的状态
+// ended 是列表和详情里已经结束的活动，detailStatus 不为空时替换活动详情里的状态
 type fakeTwitch struct {
 	mu           sync.Mutex
 	now          time.Time
 	inProgress   []any
+	awarded      string // 已领奖励的 ID
 	listed       []string
+	ended        string
+	listHasSlug  bool
 	detailStatus string
 	rewards      []any
 	failures     map[string][]responseFailure
 }
 
-func newFakeTwitch(t *testing.T, listed ...string) (*fakeTwitch, *Refresher) {
+// testRefresher 像调度器一样保存上次的快照，用来补上没查全的活动
+type testRefresher struct {
+	*Refresher
+	previous Snapshot
+}
+
+func mustRefresh(t *testing.T, refresher *testRefresher) Snapshot {
+	t.Helper()
+	snapshot, err := refresher.Refresh(t.Context(), RefreshOptions{})
+	if err != nil {
+		t.Fatalf("Refresh 返回错误: %v", err)
+	}
+	refresher.previous = snapshot.WithPrevious(refresher.previous, refresher.now(), RefreshOptions{})
+	return refresher.previous
+}
+
+func newFakeTwitch(t *testing.T, listed ...string) (*fakeTwitch, *testRefresher) {
 	t.Helper()
 
-	twitch := &fakeTwitch{now: testNow(), inProgress: []any{}, listed: listed}
+	twitch := &fakeTwitch{now: testNow(), inProgress: []any{}, awarded: "benefit-other", listed: listed}
 	refresher, err := NewRefresher(Options{
 		GQLClient: gqltest.NewClient(t, func(operation gql.Operation) gql.Response { return twitch.reply(t, operation) }),
 		AuthState: &fakeAuthState{snapshot: auth.Snapshot{UserID: 42}},
@@ -46,7 +65,7 @@ func newFakeTwitch(t *testing.T, listed ...string) (*fakeTwitch, *Refresher) {
 	if err != nil {
 		t.Fatalf("NewRefresher 返回错误: %v", err)
 	}
-	return twitch, refresher
+	return twitch, &testRefresher{Refresher: refresher}
 }
 
 func (f *fakeTwitch) update(change func(*fakeTwitch)) {
@@ -64,13 +83,20 @@ func (f *fakeTwitch) reply(t *testing.T, operation gql.Operation) gql.Response {
 		return f.respond(t, "inventory", map[string]any{"currentUser": map[string]any{"inventory": map[string]any{
 			"dropCampaignsInProgress": f.inProgress,
 			"gameEventDrops": []any{
-				map[string]any{"id": "benefit-other", "lastAwardedAt": formatTime(testNow())},
+				map[string]any{"id": f.awarded, "lastAwardedAt": formatTime(testNow())},
 			},
 		}}})
 	case "ViewerDropsDashboard":
 		campaigns := make([]any, 0, len(f.listed))
 		for _, id := range f.listed {
-			campaigns = append(campaigns, listedCampaign(id))
+			campaign := listedCampaign(id)
+			if id == f.ended {
+				endCampaign(campaign)
+			}
+			if f.listHasSlug {
+				campaign["game"] = testGameMap(7, "Game", "game", "")
+			}
+			campaigns = append(campaigns, campaign)
 		}
 		dashboard := map[string]any{"currentUser": map[string]any{"dropCampaigns": campaigns}}
 		if operation.Variables["fetchRewardCampaigns"] == true {
@@ -81,6 +107,9 @@ func (f *fakeTwitch) reply(t *testing.T, operation gql.Operation) gql.Response {
 	case "DropCampaignDetails":
 		id := operation.Variables["dropID"].(string)
 		campaign := detailedCampaign(id)
+		if id == f.ended {
+			endCampaign(campaign)
+		}
 		if f.detailStatus != "" {
 			campaign["status"] = f.detailStatus
 		}
@@ -132,11 +161,12 @@ func withNull(value any, path []any) any {
 	return value
 }
 
-// listedCampaign 是活动列表里的条目，不含限定频道和掉宝
+// listedCampaign 是活动列表里的条目，不含限定频道、掉宝和游戏 slug
 func listedCampaign(id string) map[string]any {
 	campaign := detailedCampaign(id)
 	delete(campaign, "allow")
 	delete(campaign, "timeBasedDrops")
+	delete(campaign["game"].(map[string]any), "slug")
 	return campaign
 }
 
@@ -160,11 +190,15 @@ func detailedCampaign(id string) map[string]any {
 	return campaign
 }
 
+func endCampaign(campaign map[string]any) {
+	campaign["status"], campaign["endAt"] = "EXPIRED", formatTime(testNow().Add(-time.Minute))
+}
+
 // startedCampaign 是库存里已推进 minutes 分钟的活动
 func startedCampaign(id string, minutes int) map[string]any {
 	campaign := detailedCampaign(id)
-	campaign["timeBasedDrops"].([]map[string]any)[0]["self"] = map[string]any{
-		"dropInstanceID": nil, "isClaimed": false, "currentMinutesWatched": minutes,
+	for index, drop := range campaign["timeBasedDrops"].([]map[string]any) {
+		drop["self"] = map[string]any{"dropInstanceID": nil, "isClaimed": false, "currentMinutesWatched": minutes * (1 - index)}
 	}
 	return campaign
 }

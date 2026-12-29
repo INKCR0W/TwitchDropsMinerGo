@@ -146,6 +146,27 @@ func TestReportedMinutesReplaceFullEstimate(t *testing.T) {
 	}
 }
 
+// 补满的活动不能挂，没查全时沿用下来又不清掉，就会一直空闲
+func TestIncompleteRefreshDiscardsEstimate(t *testing.T) {
+	t.Parallel()
+	now := testTime()
+	scheduler := newTestScheduler(t, testSchedulerOptions{refresher: &fakeRefresher{
+		refreshFunc: func(context.Context, inventory.RefreshOptions) (inventory.Snapshot, error) {
+			return inventory.Snapshot{Incomplete: []string{"campaign"}}, nil
+		},
+	}})
+	t.Cleanup(scheduler.cancelMaintenance)
+	scheduler.snapshot = snapshotFromCampaigns(mustCampaign(t, campaignSpecWithDrop("campaign", rust, now.Add(-time.Hour), now.Add(time.Hour), nil,
+		domain.TimedDropSpec{RequiredMinutes: 30, RealCurrentMinutes: 5, ExtraCurrentMinutes: 25})))
+
+	if _, err := scheduler.handleInventoryFetch(t.Context()); err != nil {
+		t.Fatalf("handleInventoryFetch 返回错误: %v", err)
+	}
+	if drop := scheduler.snapshot.Drops["campaign-drop"]; drop == nil || drop.CurrentMinutes() != 5 {
+		t.Fatalf("应沿用活动并清掉补的分钟: %+v", drop)
+	}
+}
+
 func TestRefreshedMinutesCountOnlyForWatchedCampaigns(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {

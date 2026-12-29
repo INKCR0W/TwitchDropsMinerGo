@@ -7,7 +7,12 @@ import (
 	"twitchdropsminergo/internal/gql"
 )
 
-func parseGetStreamInfoResponse(spec channelSpec, response gql.Response) (fetchedChannel, error) {
+// parseGetStreamInfoResponse 解析直播信息，用得到的字段没查到时返回 queryErr
+func parseGetStreamInfoResponse(spec channelSpec, response gql.Response, queryErr error) (fetchedChannel, error) {
+	if gql.IsIncomplete(queryErr, "user.stream.id") {
+		return fetchedChannel{}, queryErr
+	}
+
 	userValue, err := nestedMap(response.Data, "data", "user")
 	if err != nil {
 		return fetchedChannel{}, err
@@ -20,6 +25,9 @@ func parseGetStreamInfoResponse(spec channelSpec, response gql.Response) (fetche
 	streamValue, exists := userValue["stream"]
 	if !exists || isNilValue(streamValue) {
 		return fetchedChannel{DisplayName: displayName}, nil
+	}
+	if gql.IsIncomplete(queryErr, "user.broadcastSettings.game.id") {
+		return fetchedChannel{}, queryErr
 	}
 
 	streamData, err := asMap(streamValue, "data.user.stream")
@@ -41,10 +49,10 @@ func parseGetStreamInfoResponse(spec channelSpec, response gql.Response) (fetche
 	}, nil
 }
 
-func parseAvailableDropsResponse(response gql.Response) ([]string, error) {
-	// 带 failed integrity check 的响应也算成功, 其中的 null 不是"此频道无掉宝可拿", 只能当作未知
-	if len(response.Errors) > 0 {
-		return nil, nil
+// parseAvailableDropsResponse 解析可推进的活动，用得到的字段没查到时返回 queryErr
+func parseAvailableDropsResponse(response gql.Response, queryErr error) ([]string, error) {
+	if gql.IsIncomplete(queryErr, "channel.viewerDropCampaigns.*.id") {
+		return nil, queryErr
 	}
 
 	channelValue, err := nestedMap(response.Data, "data", "channel")

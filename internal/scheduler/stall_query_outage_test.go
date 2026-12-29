@@ -6,6 +6,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"twitchdropsminergo/internal/domain"
 )
 
 // 进度查询一直失败时由库存刷新确认没有进度，坏频道照样逐个让位，好频道不受影响
@@ -94,5 +96,65 @@ func TestProgressDuringRefreshKeepsChannel(t *testing.T) {
 		advanceClock(30 * time.Minute)
 		assertWatching(t, scheduler, 1)
 		backend.assertSwitches(t, 1)
+	})
+}
+
+// 进度查询失败、刷新又没查全频道上能推进的活动时，不能断定没有进展。Twitch 计的不一定是本地以为在挂的那个
+func TestStallWaitsForIncompleteCampaigns(t *testing.T) {
+	t.Parallel()
+	const recoversAt, other = 3 * time.Hour, "another"
+	for name, incomplete := range map[string][]string{
+		"正在挂的活动没查全":    {"campaign-apex", other},
+		"同游戏的另一个活动没查全": {"campaign-apex"},
+	} {
+		for _, stalled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/坏频道%t", name, stalled), func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					backend := newPriorityBackend(0)
+					backend.channels[1] = liveChannel{game: apex, viewers: 900}
+					backend.channels[2] = liveChannel{game: apex, viewers: 800}
+					backend.campaigns = func(startedAt time.Time) []domain.CampaignSpec {
+						return append(campaignsFor(apex, rust)(startedAt), campaignSpec(startedAt, other, apex, startedAt.Add(-time.Hour), startedAt.Add(72*time.Hour), nil))
+					}
+					if stalled {
+						backend.uncounted[1] = always
+					}
+					backend.incomplete = incomplete
+					backend.sessionOutage = outage{from: time.Second, to: recoversAt}
+					backend.incompleteOutage = backend.sessionOutage
+					scheduler := backend.start(t)
+
+					advanceClock(recoversAt)
+					assertWatching(t, scheduler, 1)
+					backend.assertSwitches(t, 1)
+					if got, most := backend.refreshes(), int(recoversAt/testStallTimeout)+2; got > most {
+						t.Fatalf("持续没查全时最多应刷新 %d 次，实际 %d 次", most, got)
+					}
+
+					advanceClock(2 * stallDecidedBy)
+					assertWatching(t, scheduler, map[bool]int64{false: 1, true: 2}[stalled])
+				})
+			})
+		}
+	}
+}
+
+// 时限比定时刷新的间隔长时，没查全的刷新不能打断计时，进度查询仍能确认坏频道没有进展
+func TestIncompleteRefreshKeepsLongStallTimer(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const stallMinutes = 60
+		backend := newPriorityBackend(0)
+		backend.settings.WatchStallMinutes = stallMinutes
+		backend.channels[1] = liveChannel{game: apex, viewers: 900}
+		backend.channels[2] = liveChannel{game: apex, viewers: 800}
+		backend.uncounted[1] = always
+		backend.incomplete = []string{"campaign-apex"}
+		backend.incompleteOutage = outage{from: time.Second, to: always.to}
+		scheduler := backend.start(t)
+
+		advanceClock(stallMinutes*time.Minute + 5*time.Minute)
+		assertWatching(t, scheduler, 2)
 	})
 }

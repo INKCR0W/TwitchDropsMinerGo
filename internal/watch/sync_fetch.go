@@ -1,7 +1,6 @@
 package watch
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"strconv"
@@ -60,13 +59,9 @@ func (t *Tracker) fetchChannel(ctx context.Context, spec channelSpec) (fetchedCh
 	}
 
 	response, err := t.gqlClient.Do(ctx, operation)
+	fetched, err := parseGetStreamInfoResponse(spec, response, err)
 	if err != nil {
-		return fetchedChannel{}, fmt.Errorf("请求 GetStreamInfo 失败: %w", err)
-	}
-
-	fetched, err := parseGetStreamInfoResponse(spec, response)
-	if err != nil {
-		return fetchedChannel{}, err
+		return fetchedChannel{}, fmt.Errorf("查询 GetStreamInfo 失败: %w", err)
 	}
 
 	if fetched.Stream == nil {
@@ -84,9 +79,7 @@ func (t *Tracker) fetchChannel(ctx context.Context, spec channelSpec) (fetchedCh
 	if ctx.Err() != nil {
 		return fetchedChannel{}, fmt.Errorf("请求 AvailableDrops 失败: %w", ctx.Err())
 	}
-	if err == nil {
-		fetched.Stream.OfferedCampaignIDs, err = parseAvailableDropsResponse(response)
-	}
+	fetched.Stream.OfferedCampaignIDs, err = parseAvailableDropsResponse(response, err)
 	if err != nil {
 		// 保留已确认的在线 stream, 不能因为查不到可推进活动就把频道判为离线
 		t.logger.Warn("没有查到可推进的活动，保留在线状态", "channel_id", spec.ID, "error", err)
@@ -119,8 +112,8 @@ func (t *Tracker) fillOfferedCampaigns(ctx context.Context, specs []channelSpec,
 	var failures []error
 	for index, result := range results {
 		spec := specs[index]
-		campaignIDs, err := parseAvailableDropsResponse(result.Response)
-		if err = cmp.Or(result.Err, err); err != nil {
+		campaignIDs, err := parseAvailableDropsResponse(result.Response, result.Err)
+		if err != nil {
 			failures = append(failures, fmt.Errorf("频道 %d: %w", spec.ID, err))
 			continue
 		}

@@ -117,7 +117,7 @@ func (s *Scheduler) fetchCurrentDrop(ctx context.Context, channelID int64) (stri
 	ctx, cancel := context.WithTimeout(ctx, s.watchInterval)
 	defer cancel()
 	response, err := s.gqlClient.Do(ctx, operation)
-	if err != nil {
+	if gql.IsIncomplete(err, "currentUser.dropCurrentSession.dropID", "currentUser.dropCurrentSession.currentMinutesWatched") {
 		return "", 0, err
 	}
 

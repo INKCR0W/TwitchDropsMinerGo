@@ -52,33 +52,42 @@ func (s *Scheduler) fetchDirectories(ctx context.Context, directories []gameDire
 	return results, nil
 }
 
-func parseDirectory(response gql.Response, dropsEnabled bool) ([]domain.Channel, error) {
-	data, err := asMap(response.Data, "data")
+// parseDirectory 返回目录里的频道和是否跳过了没查全的条目，一个频道都没查到时返回错误
+func parseDirectory(result gql.BatchResult, dropsEnabled bool) (channels []domain.Channel, skipped bool, err error) {
+	if gql.IsMissing(result.Err, "game.streams.edges") {
+		return nil, false, result.Err
+	}
+	data, err := asMap(result.Response.Data, "data")
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	gameData := optionalMap(data["game"])
 	if len(gameData) == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 	streamsData, err := mapFromMap(gameData, "streams")
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	edges, err := sliceFromMap(streamsData, "edges")
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
-	channels := make([]domain.Channel, 0, len(edges))
+	channels = make([]domain.Channel, 0, len(edges))
 	for index, edgeValue := range edges {
+		node := fmt.Sprintf("game.streams.edges.%d.node", index)
+		if gql.IsIncomplete(result.Err, gql.FieldPaths(node, "id", "game.id", "broadcaster.id", "broadcaster.login")...) {
+			skipped = true
+			continue
+		}
 		edgeData, err := asMap(edgeValue, fmt.Sprintf("edges[%d]", index))
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		nodeData, err := mapFromMap(edgeData, "node")
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		broadcaster := optionalMap(nodeData["broadcaster"])
 		if len(broadcaster) == 0 {
@@ -105,7 +114,10 @@ func parseDirectory(response gql.Response, dropsEnabled bool) ([]domain.Channel,
 		})
 	}
 
-	return channels, nil
+	if skipped && len(channels) == 0 {
+		return nil, false, result.Err
+	}
+	return channels, skipped, nil
 }
 
 func (s *Scheduler) removeChannels(channelIDs []int64) {

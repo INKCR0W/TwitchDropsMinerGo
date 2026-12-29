@@ -17,9 +17,8 @@ func (s *Scheduler) handleInventoryFetch(ctx context.Context) (State, error) {
 	}
 	s.logger.Info("PubSub 已启动，开始校验认证并拉取 inventory")
 
-	snapshot, err := s.refresher.Refresh(ctx, inventory.RefreshOptions{
-		EnableBadgesEmotes: s.settingsCopy().EnableBadgesEmotes,
-	})
+	options := inventory.RefreshOptions{EnableBadgesEmotes: s.settingsCopy().EnableBadgesEmotes}
+	snapshot, err := s.refresher.Refresh(ctx, options)
 	if err != nil {
 		return noStep, fmt.Errorf("刷新 inventory 失败: %w", err)
 	}
@@ -34,12 +33,20 @@ func (s *Scheduler) handleInventoryFetch(ctx context.Context) (State, error) {
 	watching := s.currentWatchingChannel()
 	now := s.nowUTC()
 	s.mu.Lock()
+	// 提前再查一次，只补一次，持续没查全时不能每分钟都重查全部活动
+	needsRetry := !snapshot.Complete() && s.snapshot.Complete()
+	s.discardEstimatesLocked()
 	if watching != nil {
-		s.creditRefreshedMinutesLocked(snapshot, watching, now)
-		s.judgeStallLocked(watching.ID, now)
+		if s.creditRefreshedMinutesLocked(snapshot, watching, now) {
+			s.judgeStallLocked(watching.ID, now)
+		} else if s.stallDueLocked() {
+			// 重新计时，否则满时限后每分钟都要再刷新一次
+			s.meter.idle = 0
+		}
 	}
 	s.mergeRewardProgressLocked(snapshot, now)
 	s.keepClaimsLocked(snapshot)
+	snapshot = snapshot.WithPrevious(s.snapshot, now, options)
 	s.snapshot = snapshot
 	s.pruneUnclaimedDropsLocked()
 	s.inventoryInitialized = true
@@ -50,6 +57,9 @@ func (s *Scheduler) handleInventoryFetch(ctx context.Context) (State, error) {
 	}
 	s.logger.Info("inventory 已装载，准备进入游戏筛选阶段")
 	s.restartMaintenance(ctx, snapshot.MaintenanceTriggers)
+	if needsRetry {
+		s.requestStepAfter(StateInventoryFetch, s.errorRetryDelay)
+	}
 	return stepAfter(StateInventoryFetch), nil
 }
 

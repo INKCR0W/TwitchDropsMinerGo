@@ -59,8 +59,9 @@ func TestParseClaimOutcome(t *testing.T) {
 			if err := json.Unmarshal([]byte(test.rewards), &rewards); err != nil {
 				t.Fatalf("解析样本失败: %v", err)
 			}
-			if got := parseClaimOutcome(rewards); got != test.want {
-				t.Fatalf("认领结果不匹配: got=%+v want=%+v", got, test.want)
+			response := gql.Response{Data: map[string]any{"claimDropRewards": rewards}}
+			if got, err := parseClaimOutcome(response, nil); got != test.want || err != nil {
+				t.Fatalf("认领结果不匹配: got=%+v want=%+v err=%v", got, test.want, err)
 			}
 		})
 	}

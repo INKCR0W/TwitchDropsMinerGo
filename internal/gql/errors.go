@@ -3,6 +3,7 @@ package gql
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -30,14 +31,14 @@ func IsRequestError(err error) bool {
 	return errors.As(err, &requestError)
 }
 
-// IsMissing 判断 paths 中是否有值因 err 没有查到，值内部的缺失不算
+// IsMissing 判断 paths 中是否有值因 err 没有查到，值内部的缺失不算。路径中的 * 匹配任意一段
 func IsMissing(err error, paths ...string) bool {
 	return matchMissing(err, paths, func(missing, path string) bool {
 		return isWithin(path, missing)
 	})
 }
 
-// IsIncomplete 判断 paths 中是否有值因 err 没有查到或内部有缺失
+// IsIncomplete 判断 paths 中是否有值因 err 没有查到或内部有缺失。路径中的 * 匹配任意一段
 func IsIncomplete(err error, paths ...string) bool {
 	return matchMissing(err, paths, func(missing, path string) bool {
 		return isWithin(path, missing) || isWithin(missing, path)
@@ -63,7 +64,20 @@ func matchMissing(err error, paths []string, matches func(missing, path string) 
 }
 
 func isWithin(path string, parent string) bool {
-	return path == parent || strings.HasPrefix(path, parent+".")
+	steps, parentSteps := strings.Split(path, "."), strings.Split(parent, ".")
+	return len(steps) >= len(parentSteps) &&
+		slices.EqualFunc(steps[:len(parentSteps)], parentSteps, func(step, parentStep string) bool {
+			return step == parentStep || step == "*" || parentStep == "*"
+		})
+}
+
+// FieldPaths 返回 parent 下各字段的路径
+func FieldPaths(parent string, fields ...string) []string {
+	paths := make([]string, len(fields))
+	for index, field := range fields {
+		paths[index] = parent + "." + field
+	}
+	return paths
 }
 
 // newRequestError 把 response 中出错的位置置为 null 并返回对应的错误

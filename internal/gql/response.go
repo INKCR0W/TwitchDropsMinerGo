@@ -3,8 +3,14 @@ package gql
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
+	"time"
 )
+
+const missingWarningInterval = 20 * time.Minute
+
+var listIndexPattern = regexp.MustCompile(`\.\d+`)
 
 // resolveResponses 把未解决的响应错误转成各条目自己的错误
 func (c *Client) resolveResponses(responses []Response, retries int) []BatchResult {
@@ -27,14 +33,12 @@ func (c *Client) responseError(response Response, retries int) error {
 			Operation: operationName(response),
 			Message:   fmt.Sprintf("%s: %s", response.Error, response.Message),
 		}
-	case hasOnlyNonFatalErrors(response):
-		c.logger.Warn("GQL 响应带 failed integrity check，已容忍并返回部分数据",
-			"operation", operationName(response))
-		return nil
 	case len(response.Errors) == 0:
 		return nil
 	default:
-		return newRequestError(response, retries)
+		err := newRequestError(response, retries)
+		c.warnMissing(err)
+		return err
 	}
 }
 
@@ -44,17 +48,24 @@ func isPersistedQueryExpired(response Response) bool {
 	})
 }
 
-func hasOnlyNonFatalErrors(response Response) bool {
-	if response.Data == nil || len(response.Errors) == 0 {
-		return false
-	}
+// warnMissing 告警没有查到的位置，同一处每隔 missingWarningInterval 一次，每分钟的查询遇到长期存在的错误时不会刷屏
+func (c *Client) warnMissing(err *RequestError) {
+	c.missingMu.Lock()
+	defer c.missingMu.Unlock()
 
-	for _, responseError := range response.Errors {
-		if responseError.Message != "failed integrity check" {
-			return false
+	now := time.Now()
+	var due []string
+	for _, path := range err.Missing {
+		place := listIndexPattern.ReplaceAllString(path, ".*")
+		key := err.Operation + " " + place
+		if !now.Before(c.missingWarnAt[key]) {
+			c.missingWarnAt[key] = now.Add(missingWarningInterval)
+			due = append(due, place)
 		}
 	}
-	return true
+	if len(due) > 0 {
+		c.logger.Warn("GQL 响应中有部分内容没查到", "operation", err.Operation, "places", due, "error", err)
+	}
 }
 
 func validateBatchResponses(operations []Operation, responses []Response) error {
