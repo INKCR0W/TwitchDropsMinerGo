@@ -6,28 +6,34 @@ import (
 	"time"
 )
 
-func TestRewardMinutesReachGoalBeyondOptimisticLimit(t *testing.T) {
+func TestBumpedMinutesReachGoal(t *testing.T) {
 	t.Parallel()
 	for _, goal := range []int{0, 1, 15, 16, 20, 30} {
 		for _, initial := range []int{0, 3} {
-			t.Run(fmt.Sprintf("goal=%d/initial=%d", goal, initial), func(t *testing.T) {
-				now := testTime()
-				campaign := rewardMinuteCampaign(t, goal, initial)
-				completed := false
-				for minute := 0; minute < goal+1; minute++ {
-					completed = campaign.BumpRewardMinutes(now, nil, false, false) || completed
-				}
-				drop := campaign.Drop("drop")
-				if goal == 0 {
-					if completed || drop.CurrentMinutes() != initial {
-						t.Fatal("zero-minute goal must not advance or complete")
+			for _, reward := range []bool{true, false} {
+				t.Run(fmt.Sprintf("goal=%d/initial=%d/reward=%t", goal, initial, reward), func(t *testing.T) {
+					now := testTime()
+					campaign := rewardMinuteCampaign(t, goal, initial)
+					campaign.IsRewardCampaign = reward
+					completed := false
+					for minute := 0; minute < goal+1; minute++ {
+						completed = campaign.BumpMinutes(now, nil, false, false) || completed
 					}
-					return
-				}
-				if !completed || drop.CurrentMinutes() < goal {
-					t.Fatalf("minutes=%d completed=%v, want goal=%d", drop.CurrentMinutes(), completed, goal)
-				}
-			})
+					drop := campaign.Drop("drop")
+					if goal == 0 {
+						if completed || drop.CurrentMinutes() != initial {
+							t.Fatal("zero-minute goal must not advance or complete")
+						}
+						return
+					}
+					if campaign.CanEarn(now, nil, false, false) {
+						t.Fatal("filled drop must not stay earnable")
+					}
+					if !completed || drop.CurrentMinutes() != max(goal, initial) {
+						t.Fatalf("minutes=%d completed=%v, want goal=%d", drop.CurrentMinutes(), completed, goal)
+					}
+				})
+			}
 		}
 	}
 }
@@ -51,18 +57,10 @@ func TestRewardMinutesStillRequireEligibilityAndTimeWindow(t *testing.T) {
 			case "claimed":
 				drop.IsClaimed = true
 			}
-			if campaign.BumpRewardMinutes(now, nil, false, false) || drop.CurrentMinutes() != 0 {
+			if campaign.BumpMinutes(now, nil, false, false) || drop.CurrentMinutes() != 0 {
 				t.Fatalf("invalid reward advanced: %s", invalid)
 			}
 		})
-	}
-	campaign := rewardMinuteCampaign(t, 30, 0)
-	campaign.IsRewardCampaign = false
-	for range 30 {
-		campaign.BumpMinutes(testTime(), nil, false, false)
-	}
-	if got := campaign.Drop("drop").CurrentMinutes(); got != MaxExtraMinutes {
-		t.Fatalf("ordinary drop exceeded optimistic limit: %d", got)
 	}
 }
 

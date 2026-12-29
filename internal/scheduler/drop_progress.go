@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"strings"
 	"sync"
 	"time"
 
@@ -28,19 +27,9 @@ func (w *saveWarning) allow(now time.Time) bool {
 }
 
 func (s *Scheduler) processDropProgress(message dropEventMessage) {
-	if message.Data.DropID == "" {
+	if !s.applyDropProgress(s.nowUTC(), s.currentWatchingChannel(), message.Data.DropID, message.Data.CurrentProgressMin) {
 		return
 	}
-
-	watchingChannel := s.currentWatchingChannel()
-	if !s.applyDropProgress(s.nowUTC(), watchingChannel, message.Data.DropID, message.Data.CurrentProgressMin) {
-		return
-	}
-	s.mu.Lock()
-	if s.watchingChannelID == watchingChannel.ID {
-		s.progressPushDeadline = s.nowUTC().Add(progressPushTimeout)
-	}
-	s.mu.Unlock()
 
 	attrs := []any{
 		"drop_id", message.Data.DropID,
@@ -51,82 +40,93 @@ func (s *Scheduler) processDropProgress(message dropEventMessage) {
 	s.logger.Info("收到掉宝进度更新", attrs...)
 }
 
+// applyDropProgress 写入 Twitch 报告的分钟，返回分钟有没有增长。没有会话时掉宝 ID 为空，只清掉本地补的分钟
 func (s *Scheduler) applyDropProgress(now time.Time, channel *domain.Channel, dropID string, currentMinutes int) bool {
-	if channel == nil || strings.TrimSpace(dropID) == "" {
+	if channel == nil {
 		return false
 	}
-
-	campaignID, expiresAt, ok := s.observeDropProgress(now, channel, dropID, currentMinutes)
-	if !ok {
-		return false
+	campaignID, expiresAt, advanced := s.observeDropProgress(now, channel, dropID, currentMinutes)
+	if advanced {
+		s.recordObservedMinutes(campaignID, dropID, currentMinutes, expiresAt, now)
 	}
-	s.recordObservedMinutes(campaignID, dropID, currentMinutes, expiresAt, now)
-	return true
+	return advanced
 }
 
 func (s *Scheduler) observeDropProgress(now time.Time, channel *domain.Channel, dropID string, currentMinutes int) (string, time.Time, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	s.discardEstimatesLocked()
 	drop := s.snapshot.Drops[dropID]
-	if drop == nil || drop.Campaign == nil || !drop.CanEarn(now, channel, s.settings.EnableBadgesEmotes, false) {
+	if drop == nil || !drop.CanEarn(now, channel, s.settings.EnableBadgesEmotes, false) {
 		return "", time.Time{}, false
 	}
 
 	campaign := drop.Campaign
-	beforeReal := drop.RealCurrentMinutes
+	previousMinutes := drop.RealCurrentMinutes
 	campaign.ObserveMinutes(drop, currentMinutes)
 	s.logDropOverviewLocked(campaign, campaign.FirstEarnableDrop(now, channel, s.settings.EnableBadgesEmotes, false))
-	s.lastProgressAt = now.UTC()
-	if drop.RealCurrentMinutes > beforeReal {
-		s.lastAdvanceAt = now.UTC()
+	if drop.RealCurrentMinutes <= previousMinutes {
+		return "", time.Time{}, false
 	}
+	s.recordAdvanceLocked(campaign, channel.ID, now)
 	return campaign.ID, drop.EndsAt, true
 }
 
-func (s *Scheduler) bumpActiveCampaign(now time.Time, channel *domain.Channel) (bool, bool, bool) {
-	if channel == nil {
-		return false, false, false
-	}
-
+// bookRewardMinute 给频道上的奖励活动计一分钟，返回是否因此完成。奖励活动只有本地计时，计满一分钟就是进展
+func (s *Scheduler) bookRewardMinute(channel *domain.Channel) bool {
+	now := s.nowUTC()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	activeCampaign := s.activeCampaignLocked(now, channel)
-	if activeCampaign == nil {
-		activeCampaign = s.pendingRewardCompletionCampaignLocked(now, channel)
-		if activeCampaign == nil {
-			return false, false, false
-		}
+	campaign := s.watchedCampaignLocked(now, channel)
+	if campaign == nil || !campaign.IsRewardCampaign {
+		return false
 	}
-	// 普通掉宝先等待真实进度，reward 活动仍需按分钟累计本地观看时间
-	if now.Before(s.progressPushDeadline) && !activeCampaign.IsRewardCampaign {
-		return false, false, false
+	completed := campaign.BumpMinutes(now, channel, s.settings.EnableBadgesEmotes, false)
+	s.logDropOverviewLocked(campaign, campaign.FirstEarnableDrop(now, channel, s.settings.EnableBadgesEmotes, false))
+	s.recordAdvanceLocked(campaign, channel.ID, now)
+	if completed {
+		return s.recordRewardCompletedLocked(campaign, now)
 	}
-	// 保留不足一分钟的余数，避免轮询抖动累积；不补算长时间中断期间的整分钟
-	progressAt := now.UTC()
-	if !s.lastProgressAt.IsZero() && now.After(s.lastProgressAt) {
-		remainder := now.Sub(s.lastProgressAt) % time.Minute
-		progressAt = progressAt.Add(-remainder)
-	}
-	// 本地估算推进也算进度, 否则只靠本地计时的 reward 活动会被误判卡住
-	if activeCampaign.IsRewardCampaign {
-		completed := activeCampaign.BumpRewardMinutes(now, channel, s.settings.EnableBadgesEmotes, false)
-		s.lastProgressAt = progressAt
-		s.lastAdvanceAt = now.UTC()
-		s.logDropOverviewLocked(activeCampaign, activeCampaign.FirstEarnableDrop(now, channel, s.settings.EnableBadgesEmotes, false))
-		if completed {
-			completed = s.recordRewardCompletedLocked(activeCampaign, now)
-		} else {
-			s.recordRewardPartialProgressLocked(activeCampaign, now)
-		}
-		return completed, false, true
-	}
+	s.recordRewardPartialProgressLocked(campaign, now)
+	return false
+}
 
-	reachedLimit := activeCampaign.BumpMinutes(now, channel, s.settings.EnableBadgesEmotes, false)
-	s.lastProgressAt = progressAt
-	s.logDropOverviewLocked(activeCampaign, activeCampaign.FirstEarnableDrop(now, channel, s.settings.EnableBadgesEmotes, false))
-	return false, reachedLimit, true
+// estimateMinute 在查不到真实进度时给普通活动补一分钟
+func (s *Scheduler) estimateMinute(channel *domain.Channel) {
+	now := s.nowUTC()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	campaign := s.activeCampaignLocked(now, channel)
+	if campaign == nil || campaign.IsRewardCampaign {
+		return
+	}
+	campaign.BumpMinutes(now, channel, s.settings.EnableBadgesEmotes, false)
+	s.logDropOverviewLocked(campaign, campaign.FirstEarnableDrop(now, channel, s.settings.EnableBadgesEmotes, false))
+}
+
+// discardEstimatesLocked 清掉给普通活动补的分钟。Twitch 有答复就以它为准，补满的掉宝也要能写入真实分钟
+func (s *Scheduler) discardEstimatesLocked() {
+	for _, drop := range s.snapshot.Drops {
+		if !drop.Campaign.IsRewardCampaign {
+			drop.ExtraCurrentMinutes = 0
+		}
+	}
+}
+
+// creditRefreshedMinutesLocked 把新库存带来的分钟增长算作当前频道的进展，之后的查询看不到这部分增长。
+// 当前频道推进不了的活动不算，那是换台之前挂的；奖励活动的分钟只来自本地，也不算
+func (s *Scheduler) creditRefreshedMinutesLocked(snapshot inventory.Snapshot, watching *domain.Channel, now time.Time) {
+	s.discardEstimatesLocked()
+	for id, drop := range snapshot.Drops {
+		known := s.snapshot.Drops[id]
+		if known != nil && drop.RealCurrentMinutes > known.RealCurrentMinutes && !known.Campaign.IsRewardCampaign &&
+			known.Campaign.CanEarn(now, watching, s.settings.EnableBadgesEmotes, false) {
+			s.recordAdvanceLocked(known.Campaign, watching.ID, now)
+		}
+	}
 }
 
 func (s *Scheduler) recordRewardPartialProgressLocked(campaign *domain.DropsCampaign, now time.Time) {

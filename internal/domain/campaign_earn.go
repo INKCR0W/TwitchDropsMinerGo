@@ -32,28 +32,15 @@ func (c *DropsCampaign) CanRecordRewardCompletion(now time.Time, channel *Channe
 	return false
 }
 
+// BumpMinutes 在本地补计一分钟，返回是否有掉宝已经看满
 func (c *DropsCampaign) BumpMinutes(now time.Time, channel *Channel, enableBadgesEmotes bool, ignoreChannelStatus bool) bool {
 	if c == nil {
 		return false
 	}
 
-	reachedLimit := false
-	for _, drop := range c.Drops() {
-		if drop.BumpMinutes(now, channel, enableBadgesEmotes, ignoreChannelStatus) {
-			reachedLimit = true
-		}
-	}
-	return reachedLimit
-}
-
-func (c *DropsCampaign) BumpRewardMinutes(now time.Time, channel *Channel, enableBadgesEmotes bool, ignoreChannelStatus bool) bool {
-	if c == nil || !c.IsRewardCampaign {
-		return false
-	}
-
 	completed := false
 	for _, drop := range c.Drops() {
-		if drop.BumpMinutesUntilRequired(now, channel, enableBadgesEmotes, ignoreChannelStatus) {
+		if drop.BumpMinutes(now, channel, enableBadgesEmotes, ignoreChannelStatus) {
 			completed = true
 		}
 	}

@@ -6,8 +6,6 @@ import (
 	"time"
 )
 
-const MaxExtraMinutes = 15
-
 type BaseDrop struct {
 	ID                  string
 	Name                string

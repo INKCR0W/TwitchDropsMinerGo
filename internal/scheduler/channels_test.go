@@ -27,8 +27,16 @@ func TestCanWatchStillRequiresDropsEnabledForNormalCampaign(t *testing.T) {
 			DropsEnabled: false,
 		},
 	}
-	if scheduler.canWatch(channel) {
+	if canWatch(scheduler, channel) {
 		t.Fatal("普通 campaign 仍应要求频道具备 DROPS_ENABLED")
+	}
+	channel.Stream.DropsEnabled = true
+	if !canWatch(scheduler, channel) {
+		t.Fatal("开启掉宝的频道应可观看")
+	}
+	scheduler.wantedGames = nil
+	if canWatch(scheduler, channel) {
+		t.Fatal("不在规划里的游戏不应观看")
 	}
 }
 
@@ -72,7 +80,7 @@ func TestCanWatchAllowsSpecialEventsWithoutDropsEnabled(t *testing.T) {
 			DropsEnabled: false,
 		},
 	}
-	if !scheduler.canWatch(channel) {
+	if !canWatch(scheduler, channel) {
 		t.Fatal("Special Events campaign 应继续允许任意游戏且不依赖 DROPS_ENABLED")
 	}
 }

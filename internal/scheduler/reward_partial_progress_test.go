@@ -32,8 +32,8 @@ func TestRewardPartialMinutesSurviveInventoryRefreshAndRestart(t *testing.T) {
 	s.snapshot = snapshotFromCampaigns(campaign)
 	s.wantedGames = []domain.Game{campaign.Game}
 	channel := &domain.Channel{ID: 1, Stream: &domain.Stream{Game: &campaign.Game, BroadcastID: 1}}
-	for minute := 1; minute <= 4; minute++ {
-		s.bumpActiveCampaign(now.Add(time.Duration(minute)*time.Minute), channel)
+	for range 4 {
+		s.bookRewardMinute(channel)
 	}
 	if _, err := s.handleInventoryFetch(context.Background()); err != nil {
 		t.Fatal(err)
@@ -49,8 +49,7 @@ func TestRewardPartialMinutesSurviveInventoryRefreshAndRestart(t *testing.T) {
 	if progress.MinutesWatched != 4 || !progress.CompletedAt.IsZero() || !progress.ExpiresAt.Equal(campaign.EndsAt) {
 		t.Fatalf("partial progress did not persist with campaign expiry: %#v", progress)
 	}
-	completed, _, _ := s.bumpActiveCampaign(now.Add(5*time.Minute), channel)
-	if !completed {
+	if !s.bookRewardMinute(channel) {
 		t.Fatal("reward did not complete after refresh")
 	}
 }
@@ -72,7 +71,7 @@ func TestRewardRefreshPreservesUnsavedAndConcurrentMinutes(t *testing.T) {
 			s.wantedGames = []domain.Game{campaign.Game}
 			channel := &domain.Channel{ID: 1, Stream: &domain.Stream{Game: &campaign.Game, BroadcastID: 1}}
 			for range 3 {
-				s.bumpActiveCampaign(now, channel)
+				s.bookRewardMinute(channel)
 			}
 			refresher.refreshFunc = func(context.Context, inventory.RefreshOptions) (inventory.Snapshot, error) {
 				if scenario == "refresh-failure" {
@@ -80,7 +79,7 @@ func TestRewardRefreshPreservesUnsavedAndConcurrentMinutes(t *testing.T) {
 				}
 				fresh := partialRewardCampaign(t, testTime())
 				if scenario == "in-flight-progress" {
-					s.bumpActiveCampaign(now, channel)
+					s.bookRewardMinute(channel)
 				}
 				if scenario == "changed-window" {
 					fresh.StartsAt = fresh.StartsAt.Add(time.Minute)

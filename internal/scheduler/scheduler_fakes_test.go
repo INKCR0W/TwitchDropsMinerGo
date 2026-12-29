@@ -39,7 +39,6 @@ type fakeTracker struct {
 	onChange         func(before, after domain.Channel)
 	syncChannelsFunc func(context.Context, []int64) error
 	sendWatchFunc    func(context.Context, int64) (bool, error)
-	sendCount        int
 }
 
 func cloneChannel(channel domain.Channel) domain.Channel {
@@ -105,15 +104,10 @@ func (f *fakeTracker) SyncChannels(ctx context.Context, channelIDs ...int64) err
 }
 
 func (f *fakeTracker) SendWatch(ctx context.Context, channelID int64) (bool, error) {
-	f.mu.Lock()
-	f.sendCount++
-	sendWatchFunc := f.sendWatchFunc
-	f.mu.Unlock()
-
-	if sendWatchFunc == nil {
+	if f.sendWatchFunc == nil {
 		return true, nil
 	}
-	return sendWatchFunc(ctx, channelID)
+	return f.sendWatchFunc(ctx, channelID)
 }
 
 func (f *fakeTracker) ProcessStreamState(context.Context, int64, json.RawMessage) error {
@@ -139,12 +133,6 @@ func (f *fakeTracker) applyChannel(channel domain.Channel) {
 	if handler != nil {
 		handler(before, after)
 	}
-}
-
-func (f *fakeTracker) sendWatchCalls() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.sendCount
 }
 
 type fakeGQLClient struct {

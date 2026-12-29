@@ -31,8 +31,14 @@ func (s *Scheduler) handleInventoryFetch(ctx context.Context) (State, error) {
 	)
 	s.seedObservedProgress(snapshot)
 
+	watching := s.currentWatchingChannel()
+	now := s.nowUTC()
 	s.mu.Lock()
-	s.mergeRewardProgressLocked(snapshot, s.nowUTC())
+	if watching != nil {
+		s.creditRefreshedMinutesLocked(snapshot, watching, now)
+		s.judgeStallLocked(watching.ID, now)
+	}
+	s.mergeRewardProgressLocked(snapshot, now)
 	s.keepClaimsLocked(snapshot)
 	s.snapshot = snapshot
 	s.pruneUnclaimedOutcomesLocked()

@@ -110,7 +110,7 @@ func TestProgressAnnouncementsResetOnChannelSwitch(t *testing.T) {
 	}
 }
 
-func TestBumpActiveCampaignLogsOverviewOnly(t *testing.T) {
+func TestEstimateMinuteLogsOverviewOnly(t *testing.T) {
 	t.Parallel()
 
 	now := testTime()
@@ -125,9 +125,9 @@ func TestBumpActiveCampaignLogsOverviewOnly(t *testing.T) {
 	scheduler := newProgressLogScheduler(t, logs, campaign, game)
 	channel := progressLogChannel(9, game)
 
-	_, _, updated := scheduler.bumpActiveCampaign(now, &channel)
-	if !updated {
-		t.Fatalf("bumpActiveCampaign 应更新进度")
+	scheduler.estimateMinute(&channel)
+	if minutes := campaign.Drop("drop-a").ExtraCurrentMinutes; minutes != 1 {
+		t.Fatalf("应补一分钟，实际 %d", minutes)
 	}
 
 	output := logs.String()

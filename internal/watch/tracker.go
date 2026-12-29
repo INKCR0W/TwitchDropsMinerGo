@@ -21,6 +21,8 @@ const (
 
 var (
 	ErrChannelNotTracked = errors.New("watch 频道未纳入跟踪")
+	// ErrPlaybackRefused 表示播放接口或视频服务器明确拒绝，不是网络问题
+	ErrPlaybackRefused = errors.New("频道拒绝播放")
 )
 
 type GQLClient interface {
@@ -67,6 +69,7 @@ type Tracker struct {
 type trackedChannel struct {
 	playbackURL         string
 	playbackBroadcastID int64
+	endedBroadcastID    int64 // 播放接口说已经结束的那场直播
 	channel             *domain.Channel
 	trustFrom           time.Time // 决定采不采信：更早开始的查询不用，由被采信的查询和下播推后
 	settledFrom         time.Time // 决定复核完没完：更早开始的查询照用但不结束复核，由开播和设置变化推后
@@ -81,6 +84,13 @@ func (c *trackedChannel) stopRecheck() {
 	c.cancelRecheck()
 	c.cancelRecheck = nil
 	c.channel.PendingStream = false
+}
+
+// goOffline 按下播处理，delay 内开始的查询可能还是旧数据
+func (c *trackedChannel) goOffline(delay time.Duration) {
+	c.trustFrom = time.Now().Add(delay)
+	c.stopRecheck()
+	c.channel.Stream = nil
 }
 
 // apply 写入 startedAt 开始的查询的结果，不采信时什么都不改

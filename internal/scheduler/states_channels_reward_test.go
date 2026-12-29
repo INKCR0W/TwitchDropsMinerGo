@@ -111,7 +111,7 @@ func TestHandleChannelsFetchUsesUnfilteredDirectoryForRewardCampaign(t *testing.
 	if channel.Stream.DropsEnabled {
 		t.Fatal("未使用 DROPS_ENABLED 过滤时频道不应被标记为普通 drops enabled")
 	}
-	if !scheduler.canWatch(channel) {
+	if !canWatch(scheduler, channel) {
 		t.Fatalf("reward campaign 应允许观看同游戏但非 DROPS_ENABLED 的频道: %#v", channel)
 	}
 }

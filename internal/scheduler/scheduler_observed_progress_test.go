@@ -149,7 +149,7 @@ func TestInventoryFetchSeedsObservedProgressAndKeepsFinishedCampaignOutOfPlannin
 	if got := scheduler.computeWantedGames(now); len(got) != 0 {
 		t.Fatalf("回灌后已完成的活动不应重新进入规划: %#v", got)
 	}
-	if scheduler.canWatch(channel) {
+	if canWatch(scheduler, channel) {
 		t.Fatal("回灌后不应再去挂已完成活动的频道")
 	}
 	for _, dropID := range []string{"bronze", "diamond"} {
@@ -160,7 +160,7 @@ func TestInventoryFetchSeedsObservedProgressAndKeepsFinishedCampaignOutOfPlannin
 }
 
 // 收口发生在还有其它可推进活动的频道上时, 不应把这个频道也丢掉
-func TestResolveProgressKeepsChannelWhenAnotherCampaignStillEarnable(t *testing.T) {
+func TestChannelIsKeptWhenAnotherCampaignStillEarnable(t *testing.T) {
 	t.Parallel()
 
 	now := testTime()
@@ -189,7 +189,7 @@ func TestResolveProgressKeepsChannelWhenAnotherCampaignStillEarnable(t *testing.
 	scheduler.wantedGames = []domain.Game{siege, badges.Game}
 	trackChannels(scheduler, channel)
 
-	scheduler.resolveProgress(context.Background(), channel, true)
+	settleRounds(t, scheduler, channel, twitchReportTimeout)
 
 	if badges.CanEarn(now, &channel, true, false) {
 		t.Fatal("满进度的徽章活动应停止推进")

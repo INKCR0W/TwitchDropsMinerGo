@@ -155,18 +155,18 @@ func TestRewardCampaignBumpMinutesStopsAtRequiredMinutes(t *testing.T) {
 	}
 
 	for i := 0; i < 4; i++ {
-		if completed := campaign.BumpRewardMinutes(now, channel, false, false); completed {
+		if completed := campaign.BumpMinutes(now, channel, false, false); completed {
 			t.Fatalf("第 %d 次补分钟不应完成", i+1)
 		}
 	}
-	if completed := campaign.BumpRewardMinutes(now, channel, false, false); !completed {
+	if completed := campaign.BumpMinutes(now, channel, false, false); !completed {
 		t.Fatal("第 5 次补分钟应达到 reward 所需分钟")
 	}
 	if drop.CurrentMinutes() != 5 {
 		t.Fatalf("reward 本地分钟不匹配: current=%d", drop.CurrentMinutes())
 	}
 	drop.MarkClaimed()
-	if completed := campaign.BumpRewardMinutes(now, channel, false, false); completed {
+	if completed := campaign.BumpMinutes(now, channel, false, false); completed {
 		t.Fatal("本地已完成并标记 claimed 后不应继续被视为可赚取")
 	}
 	if drop.CurrentMinutes() != 5 {

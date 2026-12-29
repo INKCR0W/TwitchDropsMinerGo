@@ -184,6 +184,19 @@ func requestedStep(s *Scheduler) State {
 	return step
 }
 
+func canWatch(s *Scheduler, channel domain.Channel) bool {
+	_, watchable := s.rankChannel(channel)
+	return watchable
+}
+
+// settleRounds 结算 elapsed 这么久的成功心跳
+func settleRounds(t *testing.T, s *Scheduler, channel domain.Channel, elapsed time.Duration) {
+	t.Helper()
+	for range elapsed / s.watchInterval {
+		s.settleRound(t.Context(), channel, false)
+	}
+}
+
 // trackChannels 把频道放进调度器的跟踪器
 func trackChannels(s *Scheduler, channels ...domain.Channel) {
 	for _, channel := range channels {

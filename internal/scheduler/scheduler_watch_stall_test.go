@@ -1,299 +1,285 @@
 package scheduler
 
 import (
-	"context"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"twitchdropsminergo/internal/config"
-	"twitchdropsminergo/internal/domain"
-	"twitchdropsminergo/internal/gql"
 )
 
-func TestWatchStallPollsBeforeEvictingDuringPushWait(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name    string
-		minutes int
-		stalled bool
-	}{
-		{name: "advancing", minutes: 6},
-		{name: "unchanged", minutes: 5, stalled: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			now := testTime()
-			scheduler, channel := newStallScheduler(t, now)
-			scheduler.now = func() time.Time { return now }
-			scheduler.settings.WatchStallMinutes = 1
-			scheduler.watchingChannelID = 0
-			scheduler.watch(channel.ID)
-			polls := 0
-			current := currentDropGQLClient("campaign-stall-drop", tc.minutes)
-			scheduler.gqlClient = &fakeGQLClient{doFunc: func(ctx context.Context, op gql.Operation) (gql.Response, error) {
-				polls++
-				return current.Do(ctx, op)
-			}}
+const (
+	testStallTimeout = 10 * time.Minute
+	// 到时限后还要等一次进度查询，查询之间隔一分钟
+	stallDecidedBy = testStallTimeout + 90*time.Second
+)
 
-			now = now.Add(time.Minute)
-			scheduler.resolveProgress(context.Background(), channel, true)
-			scheduler.checkWatchStall(channel.ID, true)
-			if polls != 1 {
-				t.Fatalf("判定频道卡住前应查询一次真实进度: %d", polls)
+// newStallBackend 有两个 Rust 频道，优先看频道 1
+func newStallBackend() *stallBackend {
+	backend := &stallBackend{settings: config.Settings{WatchStallMinutes: int(testStallTimeout.Minutes())}}
+	backend.campaigns = campaignsFor(rust)
+	backend.channels = map[int64]liveChannel{1: {game: rust, viewers: 900}, 2: {game: rust, viewers: 500}}
+	return backend
+}
+
+// onlyChannel 让频道 1 在 during 期间返回指定状态码
+func onlyChannel(status int, during outage) statusFunc {
+	return func(channelID int64, elapsed time.Duration) int {
+		if channelID == 1 && during.activeAt(elapsed) {
+			return status
+		}
+		return http.StatusOK
+	}
+}
+
+func (b *stallBackend) assertSwitches(t *testing.T, want int) {
+	t.Helper()
+	if switches := b.switches(); switches != want {
+		t.Fatalf("应开始观看 %d 次，实际 %d 次\n%s", want, switches, b.logs)
+	}
+}
+
+func TestChannelWithoutProgressIsReplacedAtTimeout(t *testing.T) {
+	t.Parallel()
+	uncounted := func(b *stallBackend) { b.uncounted = map[int64]outage{1: always} }
+	for name, test := range map[string]struct {
+		setup func(*stallBackend)
+		extra time.Duration // 比平时晚多久判定
+	}{
+		"播放接口一直拒绝":   {setup: func(b *stallBackend) { b.usherStatus = onlyChannel(http.StatusForbidden, always) }},
+		"视频分片一直 404": {setup: func(b *stallBackend) { b.chunkStatus = onlyChannel(http.StatusNotFound, always) }},
+		"能播放但不计进度":   {setup: uncounted},
+		"查询返回用不上的掉宝": {setup: func(b *stallBackend) { uncounted(b); b.idleSession = unusableDrop }},
+		"查询返回的分钟没动":  {setup: func(b *stallBackend) { uncounted(b); b.idleSession = sameMinutes }},
+		"不计进度且隔几分钟断一次网，不清零": {setup: func(b *stallBackend) {
+			uncounted(b)
+			b.playbackFault = func(_ int64, elapsed time.Duration) (int, error) {
+				if elapsed%(4*time.Minute) < DefaultWatchInterval {
+					return 0, errNetwork
+				}
+				return http.StatusOK, nil
 			}
-			if got := scheduler.channelStalled(channel.ID, now); got != tc.stalled {
-				t.Fatalf("频道回避状态不匹配: got=%v want=%v", got, tc.stalled)
-			}
+		}, extra: time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				backend := newStallBackend()
+				test.setup(backend)
+				scheduler := backend.start(t)
+
+				advanceClock(testStallTimeout - 30*time.Second)
+				assertWatching(t, scheduler, 1)
+				replacedBy := stallDecidedBy + test.extra
+				advanceClock(replacedBy - backend.elapsed())
+				assertWatching(t, scheduler, 2)
+
+				// 换到的频道有进度，之后刷新也不会换回去
+				advanceClock(2 * time.Hour)
+				assertWatching(t, scheduler, 2)
+				backend.assertSwitches(t, 2)
+				if gap := backend.maxHeartbeatGap(2, replacedBy, 15*time.Minute); gap > time.Minute {
+					t.Fatalf("换台后心跳中断了 %s", gap)
+				}
+			})
 		})
 	}
 }
 
-func stallTestChannel(game domain.Game) domain.Channel {
-	return domain.Channel{
-		ID:    1,
-		Login: "channel",
-		Stream: &domain.Stream{
-			BroadcastID:  2,
-			Game:         &game,
-			DropsEnabled: true,
+func TestFailuresOutsideChannelKeepWatching(t *testing.T) {
+	t.Parallel()
+	down := outage{from: 6 * time.Minute, to: 41*time.Minute + 30*time.Second}
+	faultWith := func(status int, err error) func(int64, time.Duration) (int, error) {
+		return func(_ int64, elapsed time.Duration) (int, error) {
+			if down.activeAt(elapsed) {
+				return status, err
+			}
+			return http.StatusOK, nil
+		}
+	}
+	for name, setup := range map[string]func(*stallBackend){
+		"断网":     func(b *stallBackend) { b.disconnected = down },
+		"播放请求出错": func(b *stallBackend) { b.playbackFault = faultWith(0, errNetwork) },
+		"限流":     func(b *stallBackend) { b.playbackFault = faultWith(http.StatusTooManyRequests, nil) },
+		"服务器错误":  func(b *stallBackend) { b.playbackFault = faultWith(http.StatusServiceUnavailable, nil) },
+		"取不到播放凭据": func(b *stallBackend) {
+			b.tokenOutage = down
+			// 播放地址失效一次才会重新取凭据
+			b.playbackFault = func(_ int64, elapsed time.Duration) (int, error) {
+				if down.from <= elapsed && elapsed < down.from+DefaultWatchInterval {
+					return 0, errNetwork
+				}
+				return http.StatusOK, nil
+			}
 		},
+		"进度查询失败": func(b *stallBackend) { b.sessionOutage = down },
+		"偶尔拒绝播放": func(b *stallBackend) {
+			b.usherStatus = onlyChannel(http.StatusForbidden, outage{to: 3 * time.Minute})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				backend := newStallBackend()
+				setup(backend)
+				scheduler := backend.start(t)
+
+				advanceClock(65 * time.Minute)
+				assertWatching(t, scheduler, 1)
+				backend.assertSwitches(t, 1)
+				if gap := backend.maxHeartbeatGap(1, down.to+time.Minute, backend.elapsed()); gap > 2*DefaultWatchInterval {
+					t.Fatalf("恢复后心跳中断了 %s", gap)
+				}
+			})
+		})
 	}
 }
 
-func newStallScheduler(t *testing.T, now time.Time) (*Scheduler, domain.Channel) {
-	t.Helper()
-
-	game := domain.Game{ID: 1, Name: "Watched"}
-	campaign := mustCampaign(t, campaignSpecWithDrop(
-		"campaign-stall",
-		game,
-		now.Add(-time.Hour),
-		now.Add(time.Hour),
-		nil,
-		domain.TimedDropSpec{RequiredMinutes: 30, RealCurrentMinutes: 5},
-	))
-
-	scheduler := newTestScheduler(t, testSchedulerOptions{
-		settings: config.Settings{WatchStallMinutes: 10},
-	})
-	scheduler.snapshot = snapshotFromCampaigns(campaign)
-	scheduler.wantedGames = []domain.Game{game}
-
-	channel := stallTestChannel(game)
-	trackChannels(scheduler, channel)
-	scheduler.watchingChannelID = channel.ID
-	return scheduler, channel
-}
-
-func TestCheckWatchStallAvoidsStalledChannelAndSwitches(t *testing.T) {
+func TestClockJumpDoesNotCountAsNoProgress(t *testing.T) {
 	t.Parallel()
+	for _, pushes := range []bool{true, false} {
+		for offset := time.Duration(0); offset < time.Minute; offset += 7 * time.Second {
+			t.Run(fmt.Sprintf("推送%t错开%s", pushes, offset), func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					backend := newStallBackend()
+					backend.pushes = pushes
+					backend.clockJump = clockJump{at: 12*time.Minute + offset, by: 40 * time.Minute}
+					// 跳变前后恰好有几分钟没有进度，时钟跳过的时间不能补足时限
+					backend.uncounted = map[int64]outage{1: {from: 10 * time.Minute, to: 16 * time.Minute}}
+					scheduler := backend.start(t)
 
-	now := testTime()
-	scheduler, channel := newStallScheduler(t, now)
-	scheduler.lastAdvanceAt = now.Add(-11 * time.Minute)
-
-	if !scheduler.canWatch(channel) {
-		t.Fatal("前置条件: 卡住前频道应可观看")
-	}
-
-	scheduler.checkWatchStall(channel.ID, true)
-
-	if requested := requestedStep(scheduler); requested != StateChannelSwitch {
-		t.Fatalf("长时间无进度后应请求切台: %s", requested)
-	}
-	if !scheduler.channelStalled(channel.ID, now) {
-		t.Fatal("卡住频道应被标记为回避")
-	}
-	if scheduler.canWatch(channel) {
-		t.Fatal("回避期内的频道不应再可观看")
-	}
-}
-
-func TestCheckWatchStallLeavesAdvancingChannelAlone(t *testing.T) {
-	t.Parallel()
-
-	now := testTime()
-	scheduler, channel := newStallScheduler(t, now)
-	scheduler.lastAdvanceAt = now.Add(-3 * time.Minute)
-
-	scheduler.checkWatchStall(channel.ID, true)
-
-	if requested := requestedStep(scheduler); requested != noStep {
-		t.Fatalf("仍在推进的频道不应触发切台: %s", requested)
-	}
-	if scheduler.channelStalled(channel.ID, now) {
-		t.Fatal("未卡住的频道不应被回避")
+					advanceClock(30 * time.Minute)
+					assertWatching(t, scheduler, 1)
+					backend.assertSwitches(t, 1)
+				})
+			})
+		}
 	}
 }
 
-func TestExhaustedChannelRefreshesWithoutBeingStalled(t *testing.T) {
+func TestNewChannelStartsWithFullTimeout(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		scheduler, channel := newStallScheduler(t, time.Now())
-		scheduler.now = time.Now
-		scheduler.snapshot.Drops["campaign-stall-drop"].RealCurrentMinutes = 30
-		scheduler.lastAdvanceAt = time.Now().Add(-11 * time.Minute)
+		backend := newStallBackend()
+		backend.uncounted = map[int64]outage{1: always, 2: {to: 14 * time.Minute}}
+		scheduler := backend.start(t)
 
-		ctx, cancel := context.WithTimeout(t.Context(), DefaultWatchInterval)
-		defer cancel()
-		scheduler.wg.Add(1)
-		scheduler.watchLoop(ctx)
-
-		requested, stalled := requestedStep(scheduler), scheduler.channelStalled(channel.ID, time.Now())
-		if requested != StateInventoryFetch || stalled {
-			t.Fatalf("频道无可推进的活动时应请求刷新，不应被回避: requested=%q stalled=%t", requested, stalled)
+		advanceClock(8 * time.Minute)
+		backend.update(1, func(channel *liveChannel) { channel.offline = true })
+		backend.pubsub.push(t, "video-playback-by-id.1", `{"type":"stream-down"}`)
+		advanceClock(20 * time.Minute)
+		assertWatching(t, scheduler, 2)
+		if strings.Contains(backend.logs.String(), channelStalledLog) {
+			t.Fatalf("前一个频道没有进展的时间不应算给新频道\n%s", backend.logs)
 		}
 	})
 }
 
-func TestChannelStalledExpiresAfterCooldown(t *testing.T) {
+// 心跳请求很慢，期间换了台，这一轮不算给新频道
+func TestSlowHeartbeatDoesNotCountForNewChannel(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const slowRequest = 18 * time.Second
+		backend := newStallBackend()
+		backend.pushes = true
+		backend.uncounted = map[int64]outage{2: always}
+		var slow atomic.Bool
+		backend.playbackFault = func(channelID int64, _ time.Duration) (int, error) {
+			if channelID == 1 && slow.CompareAndSwap(true, false) {
+				time.Sleep(slowRequest)
+			}
+			return http.StatusOK, nil
+		}
+		scheduler := backend.start(t)
+		advanceClock(time.Minute)
+		slow.Store(true)
+		for slow.Load() {
+			advanceClock(time.Second)
+		}
+		scheduler.SelectChannel(2)
+		advanceClock(slowRequest)
+		assertWatching(t, scheduler, 2)
+		advanceClock(DefaultProgressDelay)
+		backend.mu.Lock()
+		startedAt := backend.heartbeats[2][0]
+		backend.mu.Unlock()
 
-	now := testTime()
-	scheduler, channel := newStallScheduler(t, now)
-	scheduler.lastAdvanceAt = now.Add(-11 * time.Minute)
-	scheduler.checkWatchStall(channel.ID, true)
-
-	if !scheduler.channelStalled(channel.ID, now) {
-		t.Fatal("刚判定卡住时应处于回避期")
-	}
-	if scheduler.channelStalled(channel.ID, now.Add(watchStallCooldown+time.Minute)) {
-		t.Fatal("超过回避时长后应重新可观看")
-	}
-}
-
-func TestBumpLocalTimedRewardResetsStallClock(t *testing.T) {
-	t.Parallel()
-
-	now := testTime()
-	game := domain.Game{ID: 27471, Name: "Minecraft"}
-	campaign := mustCampaign(t, domain.CampaignSpec{
-		ID:               "reward:builder-cape",
-		Name:             "Builder Cape",
-		Game:             game,
-		Linked:           true,
-		Status:           "ACTIVE",
-		IsRewardCampaign: true,
-		StartsAt:         now.Add(-time.Hour),
-		EndsAt:           now.Add(time.Hour),
-		Drops: []domain.TimedDropSpec{
-			{
-				ID:                 "reward:builder-cape-drop",
-				Name:               "Builder Cape",
-				StartsAt:           now.Add(-time.Hour),
-				EndsAt:             now.Add(time.Hour),
-				RequiredMinutes:    30,
-				RealCurrentMinutes: 5,
-				Benefits: []domain.Benefit{
-					{ID: "benefit", Name: "Builder Cape", Type: domain.BenefitTypeDirectEntitlement},
-				},
-			},
-		},
+		// 第 30 次心跳后 15 秒结算满时限
+		decidedAt := startedAt + testStallTimeout - DefaultWatchInterval + DefaultProgressDelay
+		advanceClock(decidedAt - 5*time.Second - backend.elapsed())
+		assertWatching(t, scheduler, 2)
+		advanceClock(time.Minute)
+		assertWatching(t, scheduler, 1)
 	})
+}
 
-	scheduler := newTestScheduler(t, testSchedulerOptions{
-		settings: config.Settings{WatchStallMinutes: 10},
+func TestZeroStallMinutesNeverReplacesChannel(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		backend := newStallBackend()
+		backend.settings.WatchStallMinutes = 0
+		backend.uncounted = map[int64]outage{1: always}
+		scheduler := backend.start(t)
+
+		advanceClock(time.Hour)
+		assertWatching(t, scheduler, 1)
+		backend.assertSwitches(t, 1)
 	})
-	scheduler.snapshot = snapshotFromCampaigns(campaign)
-	scheduler.wantedGames = []domain.Game{game}
-	channel := domain.Channel{
-		ID:    1,
-		Login: "channel",
-		Stream: &domain.Stream{
-			BroadcastID:  2,
-			Game:         &game,
-			DropsEnabled: true,
-		},
-	}
-	trackChannels(scheduler, channel)
-	scheduler.watchingChannelID = channel.ID
-	scheduler.lastAdvanceAt = now.Add(-11 * time.Minute)
+}
 
-	if _, _, updated := scheduler.bumpActiveCampaign(now, &channel); !updated {
-		t.Fatal("前置条件: 只靠本地计时的 reward 活动应发生本地补分")
-	}
+// 库存带回分钟增长之后，进度查询有一段时间还是同一个数
+func TestMinutesFromRefreshCountAsProgress(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		backend := newStallBackend()
+		backend.idleSession = sameMinutes
+		backend.sessionOutage = outage{from: 6 * time.Minute, to: 20*time.Minute + 10*time.Second}
+		backend.uncounted = map[int64]outage{1: {from: 19 * time.Minute, to: 24 * time.Minute}}
+		scheduler := backend.start(t)
 
-	scheduler.checkWatchStall(channel.ID, true)
+		advanceClock(40 * time.Minute)
+		assertWatching(t, scheduler, 1)
+		backend.assertSwitches(t, 1)
+	})
+}
 
-	if requested := requestedStep(scheduler); requested != noStep {
-		t.Fatalf("本地计时的 reward 活动在本地推进后不应被判卡住: %s", requested)
-	}
-	if scheduler.channelStalled(channel.ID, now) {
-		t.Fatal("本地推进的频道不应被回避")
+// 看满后没有收到推送，查询又不返回会话，判停滞时的刷新会认领，之后的掉宝接着在原频道挂
+func TestFullDropsWithoutPushAreClaimedOnStall(t *testing.T) {
+	t.Parallel()
+	for _, count := range []int{1, 3} {
+		t.Run(fmt.Sprintf("频道%d", count), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				backend := newStallBackend()
+				backend.chain = dropChain{count: 4, minutes: 30}
+				backend.channels = rustChannels(count)
+				scheduler := backend.start(t)
+
+				advanceClock(time.Minute)
+				for claimed := range backend.chain.count {
+					limit := time.Duration(claimed+1) * (30*time.Minute + stallDecidedBy + time.Minute)
+					for backend.claimedDrops("campaign-rust") == claimed {
+						assertWatching(t, scheduler, 1)
+						advanceClock(30 * time.Second)
+						if backend.elapsed() > limit {
+							t.Fatalf("第 %d 个掉宝 %s 内没有领到\n%s", claimed+1, limit, backend.logs)
+						}
+					}
+				}
+			})
+		})
 	}
 }
 
-func TestNormalLocalBumpDoesNotDisarmStall(t *testing.T) {
-	t.Parallel()
-
-	now := testTime()
-	scheduler, channel := newStallScheduler(t, now)
-	scheduler.lastAdvanceAt = now.Add(-11 * time.Minute)
-
-	if _, _, updated := scheduler.bumpActiveCampaign(now, &channel); !updated {
-		t.Fatal("前置条件: 普通活动应发生本地补分")
+func rustChannels(count int) map[int64]liveChannel {
+	channels := make(map[int64]liveChannel)
+	for id := int64(1); id <= int64(count); id++ {
+		channels[id] = liveChannel{game: rust, viewers: int(900 - id)}
 	}
-
-	scheduler.checkWatchStall(channel.ID, true)
-
-	if requested := requestedStep(scheduler); requested != StateChannelSwitch {
-		t.Fatalf("普通活动的本地估算不是服务器进度, 不应阻止卡住判定: %s", requested)
-	}
-}
-
-func TestCheckWatchStallResetsClockOnWatchSendFailure(t *testing.T) {
-	t.Parallel()
-
-	now := testTime()
-	scheduler, channel := newStallScheduler(t, now)
-	scheduler.lastAdvanceAt = now.Add(-11 * time.Minute)
-
-	scheduler.checkWatchStall(channel.ID, false)
-
-	if requested := requestedStep(scheduler); requested != noStep {
-		t.Fatalf("发送 watch 失败时不应把本地掉线判为频道卡住: %s", requested)
-	}
-	if scheduler.channelStalled(channel.ID, now) {
-		t.Fatal("发送失败不应回避频道")
-	}
-	// 计时已被重置, 恢复后的第一轮成功发送不应立刻误判
-	scheduler.checkWatchStall(channel.ID, true)
-	if requested := requestedStep(scheduler); requested != noStep {
-		t.Fatalf("发送失败重置计时后, 恢复的第一轮不应立刻切台: %s", requested)
-	}
-}
-
-func TestCheckWatchStallIgnoresNonWatchedChannel(t *testing.T) {
-	t.Parallel()
-
-	now := testTime()
-	scheduler, channel := newStallScheduler(t, now)
-	scheduler.lastAdvanceAt = now.Add(-time.Hour)
-
-	scheduler.checkWatchStall(channel.ID+999, true)
-
-	if requested := requestedStep(scheduler); requested != noStep {
-		t.Fatalf("非当前观看频道不应触发切台: %s", requested)
-	}
-	if scheduler.channelStalled(channel.ID, now) {
-		t.Fatal("非当前观看频道不应被回避")
-	}
-}
-
-func TestCheckWatchStallDisabledWhenThresholdZero(t *testing.T) {
-	t.Parallel()
-
-	now := testTime()
-	scheduler, channel := newStallScheduler(t, now)
-	scheduler.settings.WatchStallMinutes = 0
-	scheduler.lastAdvanceAt = now.Add(-time.Hour)
-
-	scheduler.checkWatchStall(channel.ID, true)
-
-	if requested := requestedStep(scheduler); requested != noStep {
-		t.Fatalf("阈值为 0(禁用)时不应切台: %s", requested)
-	}
-	if scheduler.channelStalled(channel.ID, now) {
-		t.Fatal("禁用时不应回避任何频道")
-	}
+	return channels
 }

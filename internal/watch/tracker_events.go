@@ -23,11 +23,7 @@ func (t *Tracker) ProcessStreamState(ctx context.Context, channelID int64, messa
 		return t.updateViewers(channelID, parsed.Viewers)
 	case "stream-down":
 		// 只有下播之后不能用旧数据，否则死频道会被写回在线
-		t.update(channelID, func(tracked *trackedChannel) {
-			tracked.trustFrom = time.Now().Add(t.onlineDelay)
-			tracked.stopRecheck()
-			tracked.channel.Stream = nil
-		})
+		t.update(channelID, func(tracked *trackedChannel) { tracked.goOffline(t.onlineDelay) })
 	case "stream-up":
 		return t.recheckAfterEvent(channelID, true)
 	}

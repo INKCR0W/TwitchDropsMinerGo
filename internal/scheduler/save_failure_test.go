@@ -112,6 +112,7 @@ func newRewardScheduler(t *testing.T, store *rewards.FileStore, logs *logBuffer)
 		rewardProgress: store,
 		settings:       config.Settings{PriorityMode: config.EndingSoonest},
 	})
+	s.wantedGames = []domain.Game{partialRewardCampaign(t, now).Game}
 	t.Cleanup(s.cancelMaintenance)
 	return s
 }
@@ -129,9 +130,8 @@ func TestRewardCompletionIsAnnouncedOnceAndSavedAfterRecovery(t *testing.T) {
 	channel := progressLogChannel(1, s.snapshot.Campaigns["reward-campaign"].Game)
 
 	completions := 0
-	for minute := range 5 {
-		completed, _, _ := s.bumpActiveCampaign(now.Add(time.Duration(minute)*time.Minute), &channel)
-		if completed {
+	for range 5 {
+		if s.bookRewardMinute(&channel) {
 			completions++
 		}
 		refreshInventory(t, s)
@@ -187,9 +187,10 @@ func TestPersistentSaveFailureWarnsPeriodically(t *testing.T) {
 			campaign := partialRewardCampaign(t, start)
 			campaign.Drop("reward-drop").RequiredMinutes = 120
 			s.snapshot = snapshotFromCampaigns(campaign)
+			s.wantedGames = []domain.Game{campaign.Game}
 			channel := progressLogChannel(1, campaign.Game)
-			return func(now time.Time, _ int) {
-				s.bumpActiveCampaign(now, &channel)
+			return func(time.Time, int) {
+				s.bookRewardMinute(&channel)
 				s.syncRewardProgressToRefresher()
 			}
 		},

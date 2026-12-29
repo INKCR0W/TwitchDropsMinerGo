@@ -45,50 +45,6 @@ func TestWatchLogsChannelAndGameOnSwitch(t *testing.T) {
 	}
 }
 
-func TestWatchLoopSendsWatchAndBumpsMinutesOnFallback(t *testing.T) {
-	t.Parallel()
-
-	now := testTime()
-	game := domain.Game{ID: 1, Name: "Watched"}
-	campaign := mustCampaign(t, campaignSpec(now, "campaign-watch", game, now.Add(-time.Hour), now.Add(time.Hour), nil))
-	drop := campaign.Drop("campaign-watch-drop")
-
-	tracker := newFakeTracker()
-	tracker.applyChannel(domain.Channel{
-		ID:    99,
-		Login: "channel",
-		Stream: &domain.Stream{
-			BroadcastID:  999,
-			Game:         &game,
-			DropsEnabled: true,
-		},
-	})
-
-	scheduler := newTestScheduler(t, testSchedulerOptions{
-		tracker:       tracker,
-		watchInterval: 2 * time.Millisecond,
-		progressDelay: time.Millisecond,
-	})
-	scheduler.snapshot = snapshotFromCampaigns(campaign)
-	scheduler.wantedGames = []domain.Game{game}
-	scheduler.watchingChannelID = 99
-
-	ctx, cancel := context.WithCancel(context.Background())
-	scheduler.wg.Add(1)
-	go scheduler.watchLoop(ctx)
-
-	time.Sleep(25 * time.Millisecond)
-	cancel()
-	scheduler.wg.Wait()
-
-	if tracker.sendWatchCalls() == 0 {
-		t.Fatal("watch loop 应调用 SendWatch")
-	}
-	if drop.ExtraCurrentMinutes == 0 {
-		t.Fatal("CurrentDrop 缺失时应回退到本地补分钟")
-	}
-}
-
 func TestWatchLoopKeepsSendingWhileProgressQueryStalls(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -138,139 +94,15 @@ func TestWatchLoopKeepsSendingWhileProgressQueryStalls(t *testing.T) {
 	})
 }
 
-func TestShouldEstimateProgressUsesMinuteInterval(t *testing.T) {
-	t.Parallel()
-
-	now := testTime()
-	scheduler := newTestScheduler(t, testSchedulerOptions{})
-
-	scheduler.lastProgressAt = now.Add(-20 * time.Second)
-	if scheduler.shouldEstimateProgress(scheduler.nowUTC()) {
-		t.Fatal("观看周期结束但未满一分钟时不应查询进度")
-	}
-
-	// 观看请求每 20 秒发送一次，本地补分钟不能随之加速
-	scheduler.lastProgressAt = now.Add(-time.Minute)
-	if !scheduler.shouldEstimateProgress(scheduler.nowUTC()) {
-		t.Fatal("距上次进度满一分钟时应走 GQL 兜底")
-	}
-
-	scheduler.lastProgressAt = time.Time{}
-	if !scheduler.shouldEstimateProgress(scheduler.nowUTC()) {
-		t.Fatal("从未收到过进度时应走 GQL 兜底")
-	}
-}
-
-func TestProgressFallbackPreservesMinuteRemainder(t *testing.T) {
-	t.Parallel()
-	for _, reward := range []bool{false, true} {
-		name := "timed drop"
-		if reward {
-			name = "reward campaign"
-		}
-		t.Run(name, func(t *testing.T) {
-			start := testTime()
-			now := start.Add(15200 * time.Millisecond)
-			game := domain.Game{ID: 1, Name: "Watched"}
-			spec := campaignSpec(start, "campaign-jitter", game, start.Add(-time.Hour), start.Add(time.Hour), nil)
-			spec.IsRewardCampaign = reward
-			campaign := mustCampaign(t, spec)
-			scheduler := newTestScheduler(t, testSchedulerOptions{now: func() time.Time { return now }})
-			scheduler.snapshot = snapshotFromCampaigns(campaign)
-			scheduler.wantedGames = []domain.Game{game}
-			scheduler.lastProgressAt = now
-			channel := domain.Channel{ID: 1, Login: "channel", Stream: &domain.Stream{Game: &game, DropsEnabled: true}}
-
-			for _, step := range []struct {
-				elapsed time.Duration
-				minutes int
-			}{
-				{34900 * time.Millisecond, 0},
-				{54900 * time.Millisecond, 0},
-				{74900 * time.Millisecond, 0},
-				{94900 * time.Millisecond, 1},
-				{114800 * time.Millisecond, 1},
-				{134800 * time.Millisecond, 1},
-				{154800 * time.Millisecond, 2},
-				{174700 * time.Millisecond, 2},
-				{194700 * time.Millisecond, 2},
-				{214700 * time.Millisecond, 3},
-				// 长时间没有成功上报时，不追补中断期间的整分钟
-				{625200 * time.Millisecond, 4},
-				{645200 * time.Millisecond, 4},
-			} {
-				now = start.Add(step.elapsed)
-				if scheduler.shouldEstimateProgress(scheduler.nowUTC()) {
-					scheduler.resolveProgress(context.Background(), channel, true)
-				}
-				if got := campaign.Drop("campaign-jitter-drop").ExtraCurrentMinutes; got != step.minutes {
-					t.Fatalf("经过 %s 后分钟数不匹配: got=%d want=%d", step.elapsed, got, step.minutes)
-				}
-			}
-		})
-	}
-}
-
-func TestWatchLoopSkipsFallbackWhenProgressUpdatedAfterSend(t *testing.T) {
-	t.Parallel()
-
-	now := testTime()
-	game := domain.Game{ID: 1, Name: "Watched"}
-	campaign := mustCampaign(t, campaignSpec(now, "campaign-watch-no-fallback", game, now.Add(-time.Hour), now.Add(time.Hour), nil))
-	drop := campaign.Drop("campaign-watch-no-fallback-drop")
-
-	tracker := newFakeTracker()
-	tracker.applyChannel(domain.Channel{
-		ID:    99,
-		Login: "channel",
-		Stream: &domain.Stream{
-			BroadcastID:  999,
-			Game:         &game,
-			DropsEnabled: true,
-		},
-	})
-
-	scheduler := newTestScheduler(t, testSchedulerOptions{
-		tracker:       tracker,
-		watchInterval: 2 * time.Millisecond,
-		progressDelay: time.Millisecond,
-	})
-	tracker.sendWatchFunc = func(context.Context, int64) (bool, error) {
-		scheduler.recordProgress(scheduler.nowUTC())
-		return true, nil
-	}
-
-	scheduler.snapshot = snapshotFromCampaigns(campaign)
-	scheduler.wantedGames = []domain.Game{game}
-	scheduler.watchingChannelID = 99
-
-	ctx, cancel := context.WithCancel(context.Background())
-	scheduler.wg.Add(1)
-	go scheduler.watchLoop(ctx)
-
-	time.Sleep(25 * time.Millisecond)
-	cancel()
-	scheduler.wg.Wait()
-
-	if tracker.sendWatchCalls() == 0 {
-		t.Fatal("watch loop 应调用 SendWatch")
-	}
-	if drop.ExtraCurrentMinutes != 0 {
-		t.Fatalf("当前轮已收到进度更新时不应补本地分钟: %d", drop.ExtraCurrentMinutes)
-	}
-}
-
+// 进度查询在两分钟没有推送后开始，查不到增长时每分钟一次
 func TestProgressPollingWaitsForPushAndResumesAfterSilence(t *testing.T) {
 	t.Parallel()
-	start := testTime()
-	now := start
+	now := testTime()
 	game := domain.Game{ID: 1, Name: "Watched"}
-	campaign := mustCampaign(t, campaignSpec(start, "campaign-push", game, start.Add(-time.Hour), start.Add(time.Hour), nil))
-	dropID := "campaign-push-drop"
+	campaign := mustCampaign(t, campaignSpec(now, "campaign-push", game, now.Add(-time.Hour), now.Add(time.Hour), nil))
 	polls := 0
-	current := currentDropGQLClient(dropID, 3)
+	current := currentDropGQLClient("campaign-push-drop", 2)
 	scheduler := newTestScheduler(t, testSchedulerOptions{
-		now: func() time.Time { return now },
 		gqlClient: &fakeGQLClient{doFunc: func(ctx context.Context, op gql.Operation) (gql.Response, error) {
 			polls++
 			return current.Do(ctx, op)
@@ -278,73 +110,48 @@ func TestProgressPollingWaitsForPushAndResumesAfterSilence(t *testing.T) {
 	})
 	scheduler.snapshot = snapshotFromCampaigns(campaign)
 	scheduler.wantedGames = []domain.Game{game}
-	channel := domain.Channel{ID: 1, Login: "channel", Stream: &domain.Stream{Game: &game, DropsEnabled: true}}
-	trackChannels(scheduler, channel, domain.Channel{ID: 2, Login: "second", Stream: channel.Stream})
+	first := domain.Channel{ID: 1, Login: "channel", Stream: &domain.Stream{Game: &game, DropsEnabled: true}}
+	second := domain.Channel{ID: 2, Login: "second", Stream: first.Stream}
+	trackChannels(scheduler, first, second)
+	watchFor := func(channel domain.Channel, elapsed time.Duration, wantPolls int) {
+		t.Helper()
+		settleRounds(t, scheduler, channel, elapsed)
+		if polls != wantPolls {
+			t.Fatalf("又看了 %s 后应累计查询 %d 次，实际 %d 次", elapsed, wantPolls, polls)
+		}
+	}
+	push := func(minutes int) {
+		scheduler.processDropProgress(dropEventMessage{Data: dropEventData{DropID: "campaign-push-drop", CurrentProgressMin: minutes}})
+	}
+
 	scheduler.watch(1)
-	for _, step := range []struct {
-		seconds       int
-		pushMinutes   int
-		expectedPolls int
-	}{
-		{60, 0, 0},
-		{66, 1, 0},
-		{128, 2, 0},
-		{195, 0, 0},
-		{247, 0, 0},
-		{248, 0, 1},
-		{268, 0, 1},
-		{308, 0, 2},
-		{310, 4, 2},
-		{370, 0, 2},
-		{429, 0, 2},
-		{430, 0, 3},
-	} {
-		now = start.Add(time.Duration(step.seconds) * time.Second)
-		if step.pushMinutes > 0 {
-			scheduler.processDropProgress(dropEventMessage{Data: dropEventData{DropID: dropID, CurrentProgressMin: step.pushMinutes}})
-		}
-		scheduler.resolveProgress(context.Background(), channel, true)
-		if polls != step.expectedPolls {
-			t.Fatalf("%ds: polls=%d want=%d", step.seconds, polls, step.expectedPolls)
-		}
-		if step.seconds == 60 && campaign.Drop(dropID).ExtraCurrentMinutes != 0 {
-			t.Fatal("等待推送时不应估算普通掉宝进度")
-		}
-	}
-	// 切台、停止后重新观看，都应重新等待推送
-	now = start.Add(431 * time.Second)
+	watchFor(first, 100*time.Second, 0)
+	push(1)
+	watchFor(first, 100*time.Second, 0)
+	push(2)
+	watchFor(first, 100*time.Second, 0)
+	watchFor(first, 20*time.Second, 1)
+	watchFor(first, 40*time.Second, 1)
+	watchFor(first, 20*time.Second, 2)
+	push(3)
+	watchFor(first, 100*time.Second, 2)
+
+	// 换台、停看后重新观看，都应重新等待推送
 	scheduler.watch(2)
-	second := trackedChannel(scheduler, 2)
-	now = now.Add(119 * time.Second)
-	scheduler.resolveProgress(context.Background(), second, true)
-	if polls != 3 {
-		t.Fatal("切台后应重新等待推送")
-	}
+	watchFor(second, 100*time.Second, 2)
 	scheduler.stopWatching(2)
 	scheduler.watch(1)
-	now = now.Add(119 * time.Second)
-	scheduler.resolveProgress(context.Background(), channel, true)
-	if polls != 3 {
-		t.Fatal("恢复观看后应重新等待推送")
-	}
-	now = now.Add(time.Second)
-	scheduler.resolveProgress(context.Background(), channel, true)
-	if polls != 4 {
-		t.Fatal("重新等待满120秒后应启用轮询")
-	}
+	watchFor(first, 100*time.Second, 2)
+	watchFor(first, 20*time.Second, 3)
 }
 
 func TestRewardEstimateKeepsMinuteCadenceWhilePollingFails(t *testing.T) {
 	t.Parallel()
-	start := testTime()
-	now := start
+	now := testTime()
 	game := domain.Game{ID: 1, Name: "Watched"}
-	spec := campaignSpec(start, "campaign-local", game, start.Add(-time.Hour), start.Add(time.Hour), nil)
-	spec.IsRewardCampaign = true
-	campaign := mustCampaign(t, spec)
+	campaign := mustCampaign(t, withReward(campaignSpec(now, "campaign-local", game, now.Add(-time.Hour), now.Add(time.Hour), nil)))
 	polls := 0
 	scheduler := newTestScheduler(t, testSchedulerOptions{
-		now: func() time.Time { return now },
 		gqlClient: &fakeGQLClient{doFunc: func(context.Context, gql.Operation) (gql.Response, error) {
 			polls++
 			return gql.Response{}, errAssert
@@ -355,20 +162,12 @@ func TestRewardEstimateKeepsMinuteCadenceWhilePollingFails(t *testing.T) {
 	channel := domain.Channel{ID: 1, Login: "channel", Stream: &domain.Stream{Game: &game}}
 	trackChannels(scheduler, channel)
 	scheduler.watch(1)
-	for _, step := range []struct {
-		seconds       int
-		minutes       int
-		expectedPolls int
-	}{
-		{20, 0, 0}, {60, 1, 0}, {80, 1, 0}, {120, 2, 1}, {140, 2, 1}, {160, 2, 1}, {180, 3, 2},
+	for index, want := range []struct{ minutes, polls int }{
+		{0, 0}, {0, 0}, {1, 0}, {1, 0}, {1, 0}, {2, 1}, {2, 1}, {2, 1}, {3, 2},
 	} {
-		now = start.Add(time.Duration(step.seconds) * time.Second)
-		scheduler.resolveProgress(context.Background(), channel, true)
-		if got := campaign.Drop("campaign-local-drop").ExtraCurrentMinutes; got != step.minutes {
-			t.Fatalf("%ds: minutes=%d want=%d", step.seconds, got, step.minutes)
-		}
-		if polls != step.expectedPolls {
-			t.Fatalf("%ds: polls=%d want=%d", step.seconds, polls, step.expectedPolls)
+		settleRounds(t, scheduler, channel, DefaultWatchInterval)
+		if minutes := campaign.Drop("campaign-local-drop").CurrentMinutes(); minutes != want.minutes || polls != want.polls {
+			t.Fatalf("第 %d 次心跳后不匹配: 分钟 %d 查询 %d，应为 %+v", index+1, minutes, polls, want)
 		}
 	}
 }

@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"cmp"
 	"sort"
 	"time"
 
@@ -12,20 +13,25 @@ func (s *Scheduler) ActiveCampaign(channel *domain.Channel) *domain.DropsCampaig
 	if s == nil {
 		return nil
 	}
-
-	now := s.nowUTC()
-	settings := s.settingsCopy()
-	snapshot := s.snapshotCopy()
-
 	if channel == nil {
-		watching := s.currentWatchingChannel()
-		if watching == nil {
-			return nil
-		}
-		channel = watching
+		channel = s.currentWatchingChannel()
+	}
+	if channel == nil {
+		return nil
 	}
 
-	return selectActiveCampaign(snapshot.Inventory, now, channel, settings)
+	now := s.nowUTC()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	active := s.activeCampaignLocked(now, channel)
+	if active == nil {
+		return nil
+	}
+	cloned, err := cloneCampaign(active)
+	if err != nil {
+		s.logger.Warn("复制活动失败", "campaign_id", active.ID, "error", err)
+	}
+	return cloned
 }
 
 func campaignAllowed(campaign *domain.DropsCampaign, settings config.Settings) bool {
@@ -34,15 +40,28 @@ func campaignAllowed(campaign *domain.DropsCampaign, settings config.Settings) b
 		(settings.PriorityMode != config.PriorityOnly || stringInList(campaign.Game.Name, settings.Priority))
 }
 
-func selectActiveCampaign(campaigns []*domain.DropsCampaign, now time.Time, channel *domain.Channel, settings config.Settings) *domain.DropsCampaign {
+// campaignCountsLocked 返回要挂的活动此刻能不能在频道上推进，没开掉宝的频道不计普通活动。
+// 开没开掉宝只看目录，不一定准，收到的真实进度不受它限制
+func (s *Scheduler) campaignCountsLocked(campaign *domain.DropsCampaign, now time.Time, channel *domain.Channel) bool {
+	if !campaignAllowed(campaign, s.settings) || !campaign.CanEarn(now, channel, s.settings.EnableBadgesEmotes, false) {
+		return false
+	}
+	return campaign.Game.IsSpecial() ||
+		gameInList(campaign.Game, s.wantedGames) &&
+			(campaign.IsRewardCampaign || len(campaign.AllowedChannels) > 0 || channel.Stream.DropsEnabled)
+}
+
+// activeCampaignLocked 返回此刻在频道上挂的活动：没有停滞的优先，再看剩余分钟
+func (s *Scheduler) activeCampaignLocked(now time.Time, channel *domain.Channel) *domain.DropsCampaign {
+	stall := s.stalls[channel.ID]
 	var selected *domain.DropsCampaign
-	for _, campaign := range campaigns {
-		if !campaignAllowed(campaign, settings) || !campaign.CanEarn(now, channel, settings.EnableBadgesEmotes, false) {
-			continue
-		}
-		if selected == nil ||
-			campaign.RemainingMinutes() < selected.RemainingMinutes() ||
-			(campaign.RemainingMinutes() == selected.RemainingMinutes() && campaign.ID < selected.ID) {
+	for _, campaign := range s.snapshot.Inventory {
+		if s.campaignCountsLocked(campaign, now, channel) &&
+			(selected == nil || cmp.Or(
+				cmp.Compare(stall.on(campaign).count, stall.on(selected).count),
+				cmp.Compare(campaign.RemainingMinutes(), selected.RemainingMinutes()),
+				cmp.Compare(campaign.ID, selected.ID),
+			) < 0) {
 			selected = campaign
 		}
 	}
@@ -90,8 +109,9 @@ func computeLegacyWantedGames(campaigns []*domain.DropsCampaign, now time.Time, 
 	return wanted
 }
 
-func (s *Scheduler) activeCampaignLocked(now time.Time, channel *domain.Channel) *domain.DropsCampaign {
-	return selectActiveCampaign(s.snapshot.Inventory, now, channel, s.settings)
+// watchedCampaignLocked 返回频道上正在挂的活动，包括已看满、还没记录完成的奖励活动
+func (s *Scheduler) watchedCampaignLocked(now time.Time, channel *domain.Channel) *domain.DropsCampaign {
+	return cmp.Or(s.activeCampaignLocked(now, channel), s.pendingRewardCompletionCampaignLocked(now, channel))
 }
 
 func (s *Scheduler) pendingRewardCompletionCampaignLocked(now time.Time, channel *domain.Channel) *domain.DropsCampaign {

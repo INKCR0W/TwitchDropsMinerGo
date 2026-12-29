@@ -42,10 +42,10 @@ func TestHandleChannelSwitchHonorsSelectionAndPriority(t *testing.T) {
 	)
 
 	scheduler.SelectChannel(10)
-	if selected := scheduler.selectedChannel(); selected != 10 {
+	if selected := scheduler.StatusSnapshot().SelectedChannelID; selected != 10 {
 		t.Fatalf("selected channel 未写入: %d", selected)
 	}
-	if !scheduler.canWatch(trackedChannel(scheduler, 10)) {
+	if !canWatch(scheduler, trackedChannel(scheduler, 10)) {
 		t.Fatalf("手选频道应可观看: %#v", trackedChannel(scheduler, 10))
 	}
 	scheduler.handleChannelSwitch()
@@ -133,10 +133,10 @@ func TestHandleChannelSwitchLeavesInvalidatedWatchingChannel(t *testing.T) {
 	)
 	scheduler.watchingChannelID = 10
 
-	if scheduler.canWatch(trackedChannel(scheduler, 10)) {
+	if canWatch(scheduler, trackedChannel(scheduler, 10)) {
 		t.Fatal("前置条件不成立: 频道 10 应已不可观看")
 	}
-	if !scheduler.canWatch(trackedChannel(scheduler, 20)) {
+	if !canWatch(scheduler, trackedChannel(scheduler, 20)) {
 		t.Fatal("前置条件不成立: 频道 20 应可观看")
 	}
 
@@ -182,7 +182,12 @@ func TestHandleChannelSwitchIdlesWhenInvalidatedChannelHasNoReplacement(t *testi
 func TestStopWatchingKeepsNewlySwitchedChannel(t *testing.T) {
 	t.Parallel()
 
-	scheduler := newTestScheduler(t, testSchedulerOptions{})
+	var logs logBuffer
+	scheduler := newTestScheduler(t, testSchedulerOptions{logger: logs.logger()})
+	scheduler.stopWatching(0)
+	if logs.contains("停止观看频道") {
+		t.Fatal("没有在看时不应提示停止观看")
+	}
 	scheduler.watch(10)
 	scheduler.watch(20)
 

@@ -185,20 +185,11 @@ func (s *Scheduler) subscribeChannels(channels []domain.Channel) error {
 }
 
 func (s *Scheduler) handleChannelSwitch() State {
-	if selected, ok := s.tracker.Channel(s.selectedChannel()); ok && s.canWatch(selected) {
-		s.watch(selected.ID)
-		return stepAfter(StateChannelSwitch)
-	}
-
 	channels := s.channelsSliceSortedByPriority()
-	for _, channel := range channels {
-		if s.canWatch(channel) && s.shouldSwitch(channel) {
-			s.watch(channel.ID)
-			return stepAfter(StateChannelSwitch)
+	if best, ok := s.bestChannel(channels); ok {
+		if s.shouldSwitch(best) {
+			s.watch(best.ID)
 		}
-	}
-
-	if watching := s.currentWatchingChannel(); watching != nil && s.canWatch(*watching) {
 		return stepAfter(StateChannelSwitch)
 	}
 

@@ -39,8 +39,8 @@ func TestRunReturnsInventoryRefreshErrorWhenSnapshotMissing(t *testing.T) {
 
 func TestInterruptedRefreshClaimsDropsInSameRound(t *testing.T) {
 	t.Parallel()
-	// 库存刷新从 10m17s 持续到 10m22s
-	const refreshAt = 10*time.Minute + 17*time.Second
+	// 库存刷新从 9m58s 持续到 10m3s
+	const refreshAt = 9*time.Minute + 58*time.Second
 	const interruptAt = refreshAt + 3*time.Second
 	for name, test := range map[string]struct {
 		progressFrozen bool
@@ -53,7 +53,9 @@ func TestInterruptedRefreshClaimsDropsInSameRound(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
+				logs := &logBuffer{}
 				backend := &pipelineBackend{
+					logger:         logs.logger(),
 					refreshDelay:   5 * time.Second,
 					claimableDrops: 1,
 					claimableFrom:  time.Minute,
@@ -65,14 +67,14 @@ func TestInterruptedRefreshClaimsDropsInSameRound(t *testing.T) {
 				advanceClock(refreshAt)
 				scheduler.Reload()
 				advanceClock(interruptAt - refreshAt)
-				if stalled := scheduler.channelStalled(popularChannelID, time.Now()); stalled != test.progressFrozen {
+				if stalled := logs.contains(channelStalledLog); stalled != test.progressFrozen {
 					t.Fatalf("前置条件: 刷新期间的停滞判定不匹配: got=%t want=%t", stalled, test.progressFrozen)
 				}
-				advanceClock(10 * time.Second)
-
+				advanceClock(2 * time.Second)
 				if claims := backend.requestTimes(&backend.claims); len(claims) != 1 {
 					t.Fatalf("刷新被打断后仍应在本轮认领: %v", claims)
 				}
+				advanceClock(8 * time.Second)
 				if watching := scheduler.WatchingChannelID(); watching != test.wantWatching {
 					t.Fatalf("观看频道不匹配: got=%d want=%d", watching, test.wantWatching)
 				}

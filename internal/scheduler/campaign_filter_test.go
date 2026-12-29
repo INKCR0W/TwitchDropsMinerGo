@@ -52,13 +52,13 @@ func TestChannelGameChangeRespectsSpecialCampaignFilters(t *testing.T) {
 			next := s.handleChannelSwitch()
 			active := s.ActiveCampaign(&after)
 			if mode == "allowed" || mode == "allowed-priority" {
-				if active == nil || active.ID != "special" || !s.canWatch(after) {
+				if active == nil || active.ID != "special" || !canWatch(s, after) {
 					t.Fatal("allowed special campaign should remain watchable across games")
 				}
 				return
 			}
-			if active != nil || s.canWatch(after) || next != StateIdle {
-				t.Fatalf("filtered special retained: active=%v watchable=%v next=%v", active, s.canWatch(after), next)
+			if active != nil || canWatch(s, after) || next != StateIdle {
+				t.Fatalf("filtered special retained: active=%v watchable=%v next=%v", active, canWatch(s, after), next)
 			}
 			if s.campaignCanEarn("special", &after) {
 				t.Fatal("claim continuation should respect filters")

@@ -25,6 +25,7 @@ func newProgressLogScheduler(t *testing.T, logs *logBuffer, campaign *domain.Dro
 
 	scheduler := newTestScheduler(t, testSchedulerOptions{logger: logs.logger()})
 	scheduler.snapshot = snapshotFromCampaigns(campaign)
+	scheduler.wantedGames = []domain.Game{game}
 	channel := progressLogChannel(9, game)
 	trackChannels(scheduler, channel)
 	scheduler.watchingChannelID = 9

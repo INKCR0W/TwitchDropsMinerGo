@@ -9,7 +9,26 @@ import (
 	"twitchdropsminergo/internal/gql"
 )
 
-func TestResolveProgressCompletesRewardCampaignWithoutCurrentDrop(t *testing.T) {
+// 上次运行挂满但没有记下完成的奖励活动，看满一分钟后补记
+func TestFullRewardIsRecordedAsCompleted(t *testing.T) {
+	t.Parallel()
+	campaign := partialRewardCampaign(t, testTime())
+	drop := campaign.Drop("reward-drop")
+	drop.RealCurrentMinutes = drop.RequiredMinutes
+	store := &fakeRewardProgressStore{}
+	scheduler := newTestScheduler(t, testSchedulerOptions{rewardProgress: store})
+	scheduler.snapshot = snapshotFromCampaigns(campaign)
+
+	settleRounds(t, scheduler, progressLogChannel(1, campaign.Game), time.Minute)
+	if record, ok := store.lastRecord(); !ok || record.CompletedAt.IsZero() {
+		t.Fatalf("应记录完成: %#v", record)
+	}
+	if requested := requestedStep(scheduler); requested != StateInventoryFetch {
+		t.Fatalf("完成后应刷新 inventory: %s", requested)
+	}
+}
+
+func TestRewardCampaignCompletesWithoutCurrentDrop(t *testing.T) {
 	t.Parallel()
 
 	now := testTime()
@@ -67,7 +86,7 @@ func TestResolveProgressCompletesRewardCampaignWithoutCurrentDrop(t *testing.T) 
 		},
 	}
 
-	scheduler.resolveProgress(context.Background(), channel, true)
+	settleRounds(t, scheduler, channel, time.Minute)
 	if requested := requestedStep(scheduler); requested != StateInventoryFetch {
 		t.Fatalf("reward campaign 完成后应刷新 inventory: %s", requested)
 	}

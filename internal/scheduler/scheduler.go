@@ -167,11 +167,9 @@ type Scheduler struct {
 	wantedGames              []domain.Game
 	selectedChannelID        int64
 	watchingChannelID        int64
-	lastProgressAt           time.Time
-	progressPushDeadline     time.Time
-	lastProgressPollAt       time.Time
-	lastAdvanceAt            time.Time
-	stalledChannels          map[int64]time.Time
+	lastProgressAt           time.Time // 最近一次真实进展，换台和停看都不清
+	meter                    watchMeter
+	stalls                   map[int64]channelStall
 	unclaimedOutcomes        map[string]claimOutcome
 	announcedProgressDropIDs map[string]struct{}
 	lastRuntimeError         error
@@ -236,12 +234,6 @@ func (s *Scheduler) settingsCopy() config.Settings {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.settings.Clone()
-}
-
-func (s *Scheduler) recordProgress(stamp time.Time) {
-	s.mu.Lock()
-	s.lastProgressAt = stamp.UTC()
-	s.mu.Unlock()
 }
 
 func (s *Scheduler) nowUTC() time.Time {

@@ -116,7 +116,7 @@ func (s *Scheduler) awaitDropSwitch(ctx context.Context, channelID int64, claime
 		return err
 	}
 	for range 8 {
-		currentDropID, _, ok, err := s.fetchCurrentDrop(ctx, channelID)
+		currentDropID, _, err := s.fetchCurrentDrop(ctx, channelID)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -124,7 +124,7 @@ func (s *Scheduler) awaitDropSwitch(ctx context.Context, channelID int64, claime
 			s.logger.Warn("查询 CurrentDrop 失败，不再等待掉宝切换", "channel_id", channelID, "drop_id", claimedDropID, "error", err)
 			return nil
 		}
-		if !ok || currentDropID != claimedDropID {
+		if currentDropID != claimedDropID {
 			return nil
 		}
 		if err := s.sleep(ctx, 2*time.Second); err != nil {

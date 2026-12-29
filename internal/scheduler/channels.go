@@ -108,45 +108,6 @@ func parseDirectory(response gql.Response, dropsEnabled bool) ([]domain.Channel,
 	return channels, nil
 }
 
-func (s *Scheduler) canWatch(channel domain.Channel) bool {
-	if !channel.Online() {
-		return false
-	}
-
-	settings := s.settingsCopy()
-	wantedGames := s.WantedGames()
-	now := s.nowUTC()
-	snapshot := s.snapshotCopy()
-
-	if s.channelStalled(channel.ID, now) {
-		return false
-	}
-
-	for _, campaign := range snapshot.Inventory {
-		if !campaignAllowed(campaign, settings) || !campaign.CanEarn(now, &channel, settings.EnableBadgesEmotes, false) {
-			continue
-		}
-		game := channel.CurrentGame()
-		if campaign.Game.IsSpecial() ||
-			(game != nil && gameInList(*game, wantedGames) && (campaign.IsRewardCampaign || len(campaign.AllowedChannels) > 0 || channel.Stream.DropsEnabled)) {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *Scheduler) shouldSwitch(channel domain.Channel) bool {
-	watching := s.currentWatchingChannel()
-	if watching == nil || !s.canWatch(*watching) {
-		return true
-	}
-
-	channelOrder := s.priorityIndex(channel)
-	watchingOrder := s.priorityIndex(*watching)
-	return channelOrder < watchingOrder ||
-		(channelOrder == watchingOrder && channel.ACLBased && !watching.ACLBased)
-}
-
 func (s *Scheduler) removeChannels(channelIDs []int64) {
 	s.mu.Lock()
 	if slices.Contains(channelIDs, s.selectedChannelID) {
@@ -164,12 +125,6 @@ func (s *Scheduler) removeChannels(channelIDs []int64) {
 		topics = append(topics, streamStateKey, streamUpdateKey)
 	}
 	s.pubsub.RemoveTopics(topics...)
-}
-
-func (s *Scheduler) selectedChannel() int64 {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.selectedChannelID
 }
 
 func (s *Scheduler) currentWatchingChannel() *domain.Channel {

@@ -2,10 +2,12 @@ package watch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/gql"
@@ -13,8 +15,12 @@ import (
 )
 
 // 心跳由外层循环每 20 秒重来一次，单个请求反复重试只会拖住换台
-const watchRequestMaxAttempts = 2
+const (
+	watchRequestMaxAttempts = 2
+	playbackTokenTimeout    = 20 * time.Second
+)
 
+// SendWatch 完成一次心跳。播放接口说直播已结束时把频道置离线，明确不让播放时返回 ErrPlaybackRefused
 func (t *Tracker) SendWatch(ctx context.Context, channelID int64) (bool, error) {
 	if t == nil {
 		return false, fmt.Errorf("watch 跟踪器未初始化")
@@ -52,7 +58,7 @@ func (t *Tracker) SendWatch(ctx context.Context, channelID int64) (bool, error) 
 	}
 	if response.StatusCode != http.StatusOK {
 		t.setStreamPlaylistURL(channel, "")
-		return false, fmt.Errorf("获取视频分片列表失败: HTTP %d", response.StatusCode)
+		return false, statusError("获取视频分片列表失败", response.StatusCode)
 	}
 	chunks, err := parsePlaylistURLs(response.Text(), playlistURL)
 	if err != nil {
@@ -73,7 +79,7 @@ func (t *Tracker) SendWatch(ctx context.Context, channelID int64) (bool, error) 
 		}
 		if response.StatusCode != http.StatusOK {
 			t.setStreamPlaylistURL(channel, "")
-			return false, fmt.Errorf("视频分片 HEAD 请求失败: HTTP %d", response.StatusCode)
+			return false, statusError("视频分片 HEAD 请求失败", response.StatusCode)
 		}
 	}
 	return true, nil
@@ -93,7 +99,9 @@ func (t *Tracker) fetchStreamPlaylistURL(ctx context.Context, channel domain.Cha
 	if err != nil {
 		return "", fmt.Errorf("构造播放凭据请求失败: %w", err)
 	}
-	response, err := t.gqlClient.Do(ctx, operation)
+	tokenCtx, cancel := context.WithTimeout(ctx, playbackTokenTimeout)
+	defer cancel()
+	response, err := t.gqlClient.Do(tokenCtx, operation)
 	if err != nil {
 		return "", fmt.Errorf("获取播放凭据失败: %w", err)
 	}
@@ -115,8 +123,11 @@ func (t *Tracker) fetchStreamPlaylistURL(ctx context.Context, channel domain.Cha
 	if err != nil {
 		return "", fmt.Errorf("获取直播播放列表失败: %w", err)
 	}
+	if master.StatusCode == http.StatusNotFound && t.endBroadcast(channel) {
+		return "", errors.New("播放接口返回 404，直播已结束")
+	}
 	if master.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("获取直播播放列表失败: HTTP %d", master.StatusCode)
+		return "", statusError("获取直播播放列表失败", master.StatusCode)
 	}
 	qualities, err := parsePlaylistURLs(master.Text(), masterURL)
 	if err != nil {
@@ -126,6 +137,31 @@ func (t *Tracker) fetchStreamPlaylistURL(ctx context.Context, channel domain.Cha
 	playlistURL := qualities[len(qualities)-1]
 	t.setStreamPlaylistURL(channel, playlistURL)
 	return playlistURL, nil
+}
+
+// statusError 把播放请求的状态码转成错误，4xx 除限流外都算明确拒绝
+func statusError(action string, status int) error {
+	if status >= 400 && status < 500 && status != http.StatusTooManyRequests {
+		return fmt.Errorf("%s: %w: HTTP %d", action, ErrPlaybackRefused, status)
+	}
+	return fmt.Errorf("%s: HTTP %d", action, status)
+}
+
+// endBroadcast 按下播处理这场直播，只处理一次：之后 Twitch 又说同一场在播，再按下播处理会反复换台
+func (t *Tracker) endBroadcast(channel domain.Channel) bool {
+	broadcastID := channel.Stream.BroadcastID
+	ended := false
+	t.update(channel.ID, func(tracked *trackedChannel) {
+		if tracked.endedBroadcastID == broadcastID {
+			return
+		}
+		tracked.endedBroadcastID = broadcastID
+		ended = true
+		if current := tracked.channel.Stream; current != nil && current.BroadcastID == broadcastID {
+			tracked.goOffline(t.onlineDelay)
+		}
+	})
+	return ended
 }
 
 func (t *Tracker) setStreamPlaylistURL(channel domain.Channel, playlistURL string) {

@@ -203,9 +203,7 @@ func TestTimedDropFullProgressIsNotEarnable(t *testing.T) {
 	if first := campaign.FirstEarnableDrop(now, channel, false, false); first != nil {
 		t.Fatalf("已满进度 drop 不应被选为当前可挂目标: %#v", first)
 	}
-	if reachedLimit := campaign.BumpMinutes(now, channel, false, false); reachedLimit {
-		t.Fatal("已满进度 drop 不应再补本地估算分钟")
-	}
+	campaign.BumpMinutes(now, channel, false, false)
 	if drop.ExtraCurrentMinutes != 0 {
 		t.Fatalf("已满进度 drop 不应增加额外分钟: %d", drop.ExtraCurrentMinutes)
 	}
@@ -260,8 +258,8 @@ func TestTimedDropMutationHelpers(t *testing.T) {
 	if drop.RealCurrentMinutes != 9 {
 		t.Fatalf("提高进度未生效: %d", drop.RealCurrentMinutes)
 	}
-	if reached := campaign.BumpMinutes(now, channel, false, false); reached {
-		t.Fatal("首次补分钟不应达到上限")
+	if completed := campaign.BumpMinutes(now, channel, false, false); !completed {
+		t.Fatal("补到所需分钟应算看满")
 	}
 	if drop.ExtraCurrentMinutes != 1 {
 		t.Fatalf("补分钟未生效: %d", drop.ExtraCurrentMinutes)

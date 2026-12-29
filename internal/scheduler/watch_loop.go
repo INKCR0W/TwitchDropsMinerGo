@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"twitchdropsminergo/internal/watch"
 )
 
 var errWatchInterrupted = errors.New("watch 循环被中断")
-
-const progressPushTimeout = 120 * time.Second
 
 func (s *Scheduler) watch(channelID int64) {
 	s.mu.Lock()
@@ -16,11 +16,7 @@ func (s *Scheduler) watch(channelID int64) {
 	s.watchingChannelID = channelID
 	if changed {
 		s.resetProgressAnnouncementsLocked()
-		now := s.nowUTC()
-		s.lastAdvanceAt = now
-		s.lastProgressAt = now
-		s.progressPushDeadline = now.Add(progressPushTimeout)
-		s.lastProgressPollAt = time.Time{}
+		s.meter = watchMeter{}
 	}
 	s.mu.Unlock()
 
@@ -37,28 +33,19 @@ func (s *Scheduler) watch(channelID int64) {
 // stopWatching 停止观看 channelID，已经换到别的频道时不做任何事
 func (s *Scheduler) stopWatching(channelID int64) {
 	s.mu.Lock()
-	if s.watchingChannelID != channelID {
+	if channelID == 0 || s.watchingChannelID != channelID {
 		s.mu.Unlock()
 		return
 	}
-	changed := channelID != 0 || !s.lastProgressAt.IsZero()
 	s.watchingChannelID = 0
-	s.lastProgressAt = time.Time{}
-	s.progressPushDeadline = time.Time{}
-	s.lastProgressPollAt = time.Time{}
-	s.lastAdvanceAt = time.Time{}
 	s.mu.Unlock()
 
-	if changed {
-		if channelID != 0 {
-			if channel, ok := s.tracker.Channel(channelID); ok {
-				s.logger.Info("停止观看频道", watchingLogAttrs(channel)...)
-			} else {
-				s.logger.Info("停止观看频道", "channel_id", channelID)
-			}
-		}
-		s.signalWatch()
+	if channel, ok := s.tracker.Channel(channelID); ok {
+		s.logger.Info("停止观看频道", watchingLogAttrs(channel)...)
+	} else {
+		s.logger.Info("停止观看频道", "channel_id", channelID)
 	}
+	s.signalWatch()
 }
 
 func (s *Scheduler) restartWatching() {
@@ -83,11 +70,10 @@ func (s *Scheduler) watchLoop(ctx context.Context) {
 		}
 
 		sentAt := s.nowUTC()
-		succeeded, err := s.tracker.SendWatch(ctx, channelID)
-		watchReported := err == nil && succeeded
-		if err != nil {
-			s.logger.Warn("发送 watch 请求失败", "channel_id", channelID, "error", err)
-		} else if !succeeded {
+		played, watchErr := s.tracker.SendWatch(ctx, channelID)
+		if watchErr != nil {
+			s.logger.Warn("发送 watch 请求失败", "channel_id", channelID, "error", watchErr)
+		} else if !played {
 			s.logger.Warn("watch 请求未成功", "channel_id", channelID)
 		}
 
@@ -99,9 +85,10 @@ func (s *Scheduler) watchLoop(ctx context.Context) {
 			return
 		}
 
-		// 已请求刷新时频道去留由新库存决定，不判定停滞
-		if !s.resolveProgress(ctx, channel, watchReported) {
-			s.checkWatchStall(channelID, watchReported)
+		// 其他失败可能是断网或 Twitch 故障，不能算在频道头上
+		refused := errors.Is(watchErr, watch.ErrPlaybackRefused)
+		if played || refused {
+			s.settleRound(ctx, channel, refused)
 		}
 
 		elapsed := s.nowUTC().Sub(sentAt)
@@ -139,6 +126,8 @@ func (s *Scheduler) sleepWithWatchSignal(ctx context.Context, delay time.Duratio
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-s.watchSignal:
+			return errWatchInterrupted
 		default:
 			return nil
 		}

@@ -66,7 +66,7 @@ func (s *Scheduler) onChannelChange(_, after domain.Channel) {
 	}
 
 	// 主循环可能正按变化前的状态准备停看，所以正在看的频道一有变化就重新选
-	if s.WatchingChannelID() == after.ID || (s.canWatch(after) && s.shouldSwitch(after)) {
+	if s.WatchingChannelID() == after.ID || s.shouldSwitch(after) {
 		s.requestStep(StateChannelSwitch)
 	}
 }
