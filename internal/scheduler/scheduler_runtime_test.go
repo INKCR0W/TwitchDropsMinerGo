@@ -160,7 +160,7 @@ func TestStatusSnapshotIncludesSchedulerAndPubSubState(t *testing.T) {
 	if status.State != StateChannelSwitch {
 		t.Fatalf("State 不匹配: %s", status.State)
 	}
-	if status.AuthenticatedUserID != 1 || status.UserTopicUserID != 42 {
+	if status.UserTopicUserID != 42 {
 		t.Fatalf("认证状态快照不匹配: %#v", status)
 	}
 	if status.PubSub.TopicCount != 0 {
@@ -191,7 +191,6 @@ func TestSyncRewardProgressPrunesExpiredRecordsBeforeRefreshing(t *testing.T) {
 				MinutesWatched: 5,
 				CompletedAt:    now.Add(-10 * 24 * time.Hour),
 				ExpiresAt:      now.Add(-8 * 24 * time.Hour),
-				UpdatedAt:      now.Add(-10 * 24 * time.Hour),
 			},
 			freshCampaignID: {
 				CampaignID:     freshCampaignID,
@@ -199,7 +198,6 @@ func TestSyncRewardProgressPrunesExpiredRecordsBeforeRefreshing(t *testing.T) {
 				MinutesWatched: 5,
 				CompletedAt:    now.Add(-time.Hour),
 				ExpiresAt:      now.Add(-6 * 24 * time.Hour),
-				UpdatedAt:      now.Add(-time.Hour),
 			},
 		},
 	}

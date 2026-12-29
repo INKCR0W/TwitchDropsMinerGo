@@ -7,12 +7,9 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
-	"strings"
 	"sync"
 	"time"
 )
-
-const cookieSchemaVersion = 1
 
 type cookieKey struct {
 	Name   string
@@ -21,8 +18,7 @@ type cookieKey struct {
 }
 
 type persistedJar struct {
-	SchemaVersion int                          `json:"schema_version"`
-	Cookies       map[string][]persistedCookie `json:"cookies"`
+	Cookies map[string][]persistedCookie `json:"cookies"`
 }
 
 type persistedCookie struct {
@@ -63,7 +59,7 @@ func NewPersistentJar(path string, logger *slog.Logger) (*PersistentJar, error) 
 		stored: make(map[string]map[cookieKey]persistedCookie),
 	}
 
-	if err := persistentJar.Load(); err != nil {
+	if err := persistentJar.load(); err != nil {
 		return nil, err
 	}
 
@@ -135,49 +131,6 @@ func (j *PersistentJar) Cookies(u *url.URL) []*http.Cookie {
 	return j.jar.Cookies(u)
 }
 
-func (j *PersistentJar) Clear() error {
-	if j == nil {
-		return nil
-	}
-
-	j.mu.Lock()
-	defer j.mu.Unlock()
-
-	j.stored = make(map[string]map[cookieKey]persistedCookie)
-	return j.rebuildLocked()
-}
-
-func (j *PersistentJar) ClearDomain(domain string) error {
-	if j == nil {
-		return nil
-	}
-
-	domain = canonicalCookieDomain(domain)
-	if domain == "" {
-		return nil
-	}
-
-	j.mu.Lock()
-	defer j.mu.Unlock()
-
-	for rawURL, cookiesByKey := range j.stored {
-		rawHost := ""
-		if parsedURL, err := url.Parse(rawURL); err == nil {
-			rawHost = canonicalCookieDomain(parsedURL.Hostname())
-		}
-		for key := range cookiesByKey {
-			if domainMatches(canonicalCookieDomain(key.Domain), domain) || domainMatches(rawHost, domain) {
-				delete(cookiesByKey, key)
-			}
-		}
-		if len(cookiesByKey) == 0 {
-			delete(j.stored, rawURL)
-		}
-	}
-
-	return j.rebuildLocked()
-}
-
 func canonicalCookieURL(u *url.URL) string {
 	if u == nil {
 		return ""
@@ -206,21 +159,4 @@ func shouldDeleteCookie(cookie *http.Cookie, now time.Time) bool {
 		return true
 	}
 	return false
-}
-
-func canonicalCookieDomain(domain string) string {
-	domain = strings.TrimSpace(domain)
-	domain = strings.TrimPrefix(domain, ".")
-	return strings.ToLower(domain)
-}
-
-func domainMatches(host string, domain string) bool {
-	if host == "" || domain == "" {
-		return false
-	}
-	if host == domain {
-		return true
-	}
-
-	return strings.HasSuffix(host, "."+domain)
 }

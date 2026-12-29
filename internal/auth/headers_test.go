@@ -2,15 +2,20 @@ package auth
 
 import (
 	"context"
+	"net/http"
 	"testing"
+
+	"twitchdropsminergo/internal/httpclient"
 )
 
 func TestStateHeadersProviderReturnsAuthenticatedGQLHeaders(t *testing.T) {
 	t.Parallel()
 
-	fixture := newValidatedDeviceCodeState(t)
+	state, _ := loginTestState(t, http.StatusOK, httpclient.AndroidAppClient.ClientID, "42")
+	state.generateSession = func() (string, error) { return "0123456789abcdef", nil }
+	state.updatePersistentCookies("token-1", "42")
 
-	headers, err := fixture.state.HeadersProvider(HeadersOptions{GQL: true})(context.Background())
+	headers, err := state.HeadersProvider(HeadersOptions{GQL: true})(context.Background())
 	if err != nil {
 		t.Fatalf("HeadersProvider 返回错误: %v", err)
 	}

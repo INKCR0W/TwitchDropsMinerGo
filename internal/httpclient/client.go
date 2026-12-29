@@ -3,7 +3,6 @@ package httpclient
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -14,8 +13,6 @@ import (
 
 	"twitchdropsminergo/internal/config"
 )
-
-var ErrRequestInvalid = errors.New("请求已失效")
 
 const DefaultMaxAttempts = 5
 
@@ -31,55 +28,38 @@ var AndroidAppClient = ClientInfo{
 	UserAgent: "Dalvik/2.1.0 (Linux; U; Android 16; SM-S911B Build/TP1A.220624.014) tv.twitch.android.app/25.3.0/2503006",
 }
 
-// TV 客户端支持设备码授权；Android 客户端使用内嵌网页登录
-var TVAppClient = ClientInfo{
-	ClientURL: "https://www.twitch.tv",
-	ClientID:  "ue6666qo983tsx6so1t0vnawi233wa",
-	UserAgent: "Mozilla/5.0 (Linux; Android 9; SHIELD Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0 Safari/537.36",
-}
-
 type Options struct {
 	Logger      *slog.Logger
 	Settings    config.Settings
 	CookiesPath string
 	ClientInfo  ClientInfo
 	Backoff     BackoffConfig
-	Clock       func() time.Time
 	Sleep       func(context.Context, time.Duration) error
 	MaxAttempts int
 }
 
 type Client struct {
-	logger         *slog.Logger
-	httpClient     *http.Client
-	jar            *PersistentJar
-	info           ClientInfo
-	connectTimeout time.Duration
-	requestTimeout time.Duration
-	backoff        BackoffConfig
-	now            func() time.Time
-	sleep          func(context.Context, time.Duration) error
-	maxAttempts    int
+	logger      *slog.Logger
+	httpClient  *http.Client
+	jar         *PersistentJar
+	info        ClientInfo
+	backoff     BackoffConfig
+	sleep       func(context.Context, time.Duration) error
+	maxAttempts int
 }
 
 type Request struct {
-	Method          string
-	URL             string
-	Headers         http.Header
-	Body            []byte
-	InvalidateAfter time.Time
-	MaxAttempts     int // 0 表示使用客户端的默认次数
+	Method      string
+	URL         string
+	Headers     http.Header
+	Body        []byte
+	MaxAttempts int // 0 表示使用客户端的默认次数
 }
 
 func New(options Options) (*Client, error) {
 	logger := options.Logger
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-	}
-
-	now := options.Clock
-	if now == nil {
-		now = time.Now
 	}
 
 	sleep := options.Sleep
@@ -144,16 +124,13 @@ func New(options Options) (*Client, error) {
 	}
 
 	return &Client{
-		logger:         logger,
-		httpClient:     httpClient,
-		jar:            jar,
-		info:           info,
-		connectTimeout: connectTimeout,
-		requestTimeout: requestTimeout,
-		backoff:        backoff,
-		now:            now,
-		sleep:          sleep,
-		maxAttempts:    maxAttempts,
+		logger:      logger,
+		httpClient:  httpClient,
+		jar:         jar,
+		info:        info,
+		backoff:     backoff,
+		sleep:       sleep,
+		maxAttempts: maxAttempts,
 	}, nil
 }
 
@@ -204,9 +181,6 @@ func (c *Client) Do(ctx context.Context, request Request) (Response, error) {
 		if err := ctx.Err(); err != nil {
 			return Response{}, err
 		}
-		if c.shouldInvalidate(request.InvalidateAfter) {
-			return Response{}, ErrRequestInvalid
-		}
 
 		httpRequest, err := http.NewRequestWithContext(ctx, method, request.URL, bytes.NewReader(request.Body))
 		if err != nil {
@@ -246,22 +220,6 @@ func (c *Client) CookieJar() *PersistentJar {
 	}
 
 	return c.jar
-}
-
-func (c *Client) ConnectTimeout() time.Duration {
-	if c == nil {
-		return 0
-	}
-
-	return c.connectTimeout
-}
-
-func (c *Client) RequestTimeout() time.Duration {
-	if c == nil {
-		return 0
-	}
-
-	return c.requestTimeout
 }
 
 func clampConnectionQuality(value int) int {

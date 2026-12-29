@@ -29,11 +29,8 @@ func TestNewClampsConnectionQuality(t *testing.T) {
 		t.Fatalf("New 返回错误: %v", err)
 	}
 
-	if client.ConnectTimeout() != 30*time.Second {
-		t.Fatalf("ConnectTimeout 不匹配: %v", client.ConnectTimeout())
-	}
-	if client.RequestTimeout() != 60*time.Second {
-		t.Fatalf("RequestTimeout 不匹配: %v", client.RequestTimeout())
+	if timeout := client.httpClient.Timeout; timeout != 60*time.Second {
+		t.Fatalf("请求时限不匹配: %v", timeout)
 	}
 }
 
@@ -227,30 +224,5 @@ func TestClientLogsRetryDetailsWithoutQueryString(t *testing.T) {
 	if strings.Contains(logBuffer.String(), "secret") || strings.Contains(err.Error(), "secret") ||
 		strings.Contains(logBuffer.String(), "signature") || strings.Contains(err.Error(), "signature") {
 		t.Fatalf("网络错误泄露播放凭据: logs=%q error=%v", logBuffer.String(), err)
-	}
-}
-
-func TestClientInvalidatesExpiredRequest(t *testing.T) {
-	t.Parallel()
-
-	now := time.Date(2026, 4, 11, 3, 0, 0, 0, time.UTC)
-	client, err := New(Options{
-		Settings:    config.Settings{ConnectionQuality: 1},
-		CookiesPath: filepath.Join(t.TempDir(), "cookies.json"),
-		Clock: func() time.Time {
-			return now
-		},
-	})
-	if err != nil {
-		t.Fatalf("New 返回错误: %v", err)
-	}
-
-	_, err = client.Do(context.Background(), Request{
-		Method:          http.MethodGet,
-		URL:             "https://example.com",
-		InvalidateAfter: now.Add(9 * time.Second),
-	})
-	if !errors.Is(err, ErrRequestInvalid) {
-		t.Fatalf("期望返回 ErrRequestInvalid，实际为 %v", err)
 	}
 }

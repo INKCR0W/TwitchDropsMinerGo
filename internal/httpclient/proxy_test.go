@@ -96,7 +96,7 @@ func TestNewConfiguresSupportedProxySchemes(t *testing.T) {
 			if parsed.Scheme != scheme || parsed.Host != "proxy.example:8080" || parsed.User.Username() != "proxy-user" || !hasPassword || password != "proxy-secret" {
 				t.Fatal("New did not preserve configured proxy")
 			}
-			if client.ConnectTimeout() != 5*time.Second {
+			if client.httpClient.Timeout != 10*time.Second {
 				t.Fatal("zero connection quality should remain supported")
 			}
 		})

@@ -16,7 +16,6 @@ import (
 	"twitchdropsminergo/internal/auth"
 	"twitchdropsminergo/internal/browserlogin"
 	"twitchdropsminergo/internal/config"
-	"twitchdropsminergo/internal/httpclient"
 	"twitchdropsminergo/internal/runtime"
 )
 
@@ -30,7 +29,7 @@ func isInterrupted(ctx context.Context, err error) bool {
 }
 
 func runBrowserLogin(ctx context.Context, layout runtime.Layout, settings config.Settings, logger *slog.Logger, input io.Reader, output io.Writer) int {
-	state, client, err := newSessionAuthState(layout, settings, logger)
+	state, client, err := newAuthState(layout, settings, logger)
 	if err != nil {
 		logger.Error("初始化登录客户端失败", "error", err)
 		return 1
@@ -40,7 +39,7 @@ func runBrowserLogin(ctx context.Context, layout runtime.Layout, settings config
 			logger.Warn("关闭登录客户端失败", "error", err)
 		}
 	}()
-	login := browserLogin{state: state, layout: layout, logger: logger, input: input, output: output}
+	login := browserLogin{state: state, layout: layout, input: input, output: output}
 	if err := login.run(ctx); err != nil {
 		return failLogin(ctx, logger, err)
 	}
@@ -60,7 +59,6 @@ func failLogin(ctx context.Context, logger *slog.Logger, err error) int {
 type browserLogin struct {
 	state  *auth.State
 	layout runtime.Layout
-	logger *slog.Logger
 	input  io.Reader
 	output io.Writer
 }
@@ -73,15 +71,12 @@ func (l browserLogin) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := l.save(ctx, auth.Session{
-		Version: auth.SessionVersion, ClientID: httpclient.AndroidAppClient.ClientID, AccessToken: token,
-	}); err != nil {
+	if err := l.save(ctx, token); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(l.output, "登录成功，Cookie 已保存"); err != nil {
 		return errors.New("输出登录结果失败")
 	}
-	settleDefaultSession(l.logger, l.layout.SessionFile, nil)
 	return nil
 }
 
@@ -115,16 +110,16 @@ func (l browserLogin) authorize(ctx context.Context) (string, error) {
 	})
 }
 
-// save 校验并保存登录结果，暂时连不上或写不进磁盘时用同一登录重试，不让用户重新登录
-func (l browserLogin) save(ctx context.Context, session auth.Session) error {
+// save 校验并保存登录，暂时连不上或写不进磁盘时用同一登录重试，不让用户重新登录
+func (l browserLogin) save(ctx context.Context, token string) error {
 	const (
 		retryDelay = 10 * time.Second
 		retryLimit = 10 * time.Minute
 	)
 	deadline := time.Now().Add(retryLimit)
 	for {
-		err := l.state.ImportSession(ctx, session)
-		if !canRetryImport(err) {
+		err := l.state.Login(ctx, token)
+		if !canRetryLogin(err) {
 			return err
 		}
 		if ctx.Err() != nil {
@@ -145,6 +140,11 @@ func (l browserLogin) save(ctx context.Context, session auth.Session) error {
 	}
 }
 
+// canRetryLogin 判断登录没能保存后能否用同一登录重试，不需要用户重新登录
+func canRetryLogin(err error) bool {
+	return errors.Is(err, auth.ErrValidateUnavailable) || errors.Is(err, auth.ErrLoginNotSaved)
+}
+
 func ensureStartupLogin(ctx context.Context, canInteract bool, validate func(context.Context) error, login func(context.Context) error, logger *slog.Logger) error {
 	if !canInteract {
 		return nil
@@ -161,10 +161,6 @@ func ensureStartupLogin(ctx context.Context, canInteract bool, validate func(con
 	if !errors.Is(err, auth.ErrLoginRequired) {
 		logger.Warn("启动时暂未完成认证校验，将继续重试", "error", err)
 		return nil
-	}
-	var fileErr *sessionFileError
-	if errors.As(err, &fileErr) {
-		logger.Warn("不能用会话文件登录，需要在浏览器登录", "error", fileErr)
 	}
 	return login(ctx)
 }
@@ -217,12 +213,11 @@ func readHiddenCallback(input io.Reader) (string, error) {
 	return strings.TrimSpace(line), nil
 }
 
-func awaitInput[T any](ctx context.Context, read func() (T, error)) (T, error) {
+func awaitInput(ctx context.Context, read func() (string, error)) (string, error) {
 	type result struct {
-		value T
+		value string
 		err   error
 	}
-	var none T
 	// CLI 只接收一次输入，取消后直接退出，不重复创建仍阻塞的读取协程
 	completed := make(chan result, 1)
 	go func() {
@@ -231,10 +226,10 @@ func awaitInput[T any](ctx context.Context, read func() (T, error)) (T, error) {
 	}()
 	select {
 	case <-ctx.Done():
-		return none, ctx.Err()
+		return "", ctx.Err()
 	case input := <-completed:
 		if err := ctx.Err(); err != nil {
-			return none, err
+			return "", err
 		}
 		return input.value, input.err
 	}

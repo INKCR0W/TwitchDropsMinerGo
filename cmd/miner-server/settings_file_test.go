@@ -10,16 +10,15 @@ import (
 	"testing"
 
 	"twitchdropsminergo/internal/config"
+	"twitchdropsminergo/internal/runtime"
 )
 
 func TestRunExitsOnBrokenSettingsWithoutUsingBackup(t *testing.T) {
 	directory := t.TempDir()
 	path := filepath.Join(directory, "settings.json")
-	session := filepath.Join(directory, "session.json")
 	files := map[string]string{
 		path:          `{"priority":["New Game",]}`,
 		path + ".bak": `{"priority":["Old Game"]}`,
-		session:       "{}",
 	}
 	for name, content := range files {
 		if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
@@ -27,8 +26,9 @@ func TestRunExitsOnBrokenSettingsWithoutUsingBackup(t *testing.T) {
 		}
 	}
 
-	// 导入无效会话会在联网前结束，配置若被接受则退出码为 1
-	if code := run([]string{"-runtime-dir", directory, "-import-session", session}); code != 4 {
+	// 配置若被接受，登录会因连不上 Twitch 以退出码 1 结束
+	refuseTwitchConnections(t)
+	if code := run([]string{"-runtime-dir", directory, "-login"}); code != 4 {
 		t.Errorf("配置写错时应以退出码 4 结束, got=%d", code)
 	}
 	for name, content := range files {
@@ -63,27 +63,32 @@ func TestRunNormalizesSettingsAndKeepsUserBackup(t *testing.T) {
 	}
 }
 
-func TestRunCreatesSettingsForLoginAndImport(t *testing.T) {
+func TestRunCreatesSettingsForLogin(t *testing.T) {
 	refuseTwitchConnections(t)
-	for _, mode := range []string{"-login", "-import-session"} {
-		t.Run(mode, func(t *testing.T) {
-			directory := t.TempDir()
-			args := []string{"-runtime-dir", directory, mode}
-			if mode == "-import-session" {
-				// 会话内容无效，在联网前结束
-				session := filepath.Join(directory, "session.json")
-				if err := os.WriteFile(session, []byte("{}"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				args = append(args, session)
-			}
-			if code := run(args); code != 1 {
-				t.Errorf("应以失败退出, got=%d", code)
-			}
-			if got, err := os.ReadFile(filepath.Join(directory, "settings.json")); err != nil || !strings.Contains(string(got), `"proxy"`) {
-				t.Errorf("用户应有地方填写代理, got=%q err=%v", got, err)
-			}
-		})
+	directory := t.TempDir()
+	if code := run([]string{"-runtime-dir", directory, "-login"}); code != 1 {
+		t.Errorf("应以失败退出, got=%d", code)
+	}
+	if got, err := os.ReadFile(filepath.Join(directory, "settings.json")); err != nil || !strings.Contains(string(got), `"proxy"`) {
+		t.Errorf("用户应有地方填写代理, got=%q err=%v", got, err)
+	}
+}
+
+func TestRunRefusesToStartOrLoginWhileServiceIsRunning(t *testing.T) {
+	layout := newLayout(t)
+	lock, err := runtime.AcquireInstanceLock(layout.LockFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := lock.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	for _, args := range [][]string{nil, {"-login"}} {
+		if code := run(append([]string{"-runtime-dir", layout.RootDir}, args...)); code != 3 {
+			t.Errorf("已有服务运行时应拒绝启动: args=%v code=%d", args, code)
+		}
 	}
 }
 

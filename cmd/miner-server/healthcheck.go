@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"fmt"
 	"os"
 	"time"
@@ -77,7 +76,5 @@ func healthcheckState(state app.RuntimeState, now time.Time) error {
 	if state.Healthy {
 		return nil
 	}
-
-	// 旧版本留下的状态文件可能没有原因
-	return fmt.Errorf("不健康: %s", cmp.Or(state.LastError, "未知原因"))
+	return fmt.Errorf("不健康: %s", state.LastError)
 }

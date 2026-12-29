@@ -33,40 +33,7 @@ func TestNewFileStorePreservesFilesOnReadError(t *testing.T) {
 	}
 }
 
-func TestFileStoreRecordProgressPersistsCompletion(t *testing.T) {
-	t.Parallel()
-
-	path := filepath.Join(t.TempDir(), "reward-progress.json")
-	now := time.Date(2026, 5, 31, 13, 0, 0, 0, time.UTC)
-	store, err := NewFileStore(path)
-	if err != nil {
-		t.Fatalf("NewFileStore 返回错误: %v", err)
-	}
-
-	progress, err := store.RecordProgress("reward:campaign", "reward:drop", 5, true, now)
-	if err != nil {
-		t.Fatalf("RecordProgress 返回错误: %v", err)
-	}
-	if progress.MinutesWatched != 5 || progress.CompletedAt.IsZero() {
-		t.Fatalf("完成进度记录不匹配: %#v", progress)
-	}
-
-	reloaded, err := NewFileStore(path)
-	if err != nil {
-		t.Fatalf("重新加载 FileStore 返回错误: %v", err)
-	}
-	snapshot := reloaded.Snapshot()
-	if got := snapshot["reward:campaign"]; got.MinutesWatched != 5 || !got.CompletedAt.Equal(now) {
-		t.Fatalf("持久化进度不匹配: %#v", got)
-	}
-
-	completed := CompletedCampaignIDs(snapshot)
-	if _, ok := completed["reward:campaign"]; !ok {
-		t.Fatalf("CompletedCampaignIDs 应包含已完成 reward campaign: %#v", completed)
-	}
-}
-
-func TestFileStoreRecordCompletionPersistsExpiresAt(t *testing.T) {
+func TestFileStoreRecordCompletionPersistsRecord(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "reward-progress.json")
@@ -81,20 +48,26 @@ func TestFileStoreRecordCompletionPersistsExpiresAt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RecordCompletion 返回错误: %v", err)
 	}
-	if !progress.ExpiresAt.Equal(expiresAt) {
-		t.Fatalf("完成进度应记录过期时间: %#v", progress)
+	if progress.MinutesWatched != 5 || progress.CompletedAt.IsZero() {
+		t.Fatalf("完成进度记录不匹配: %#v", progress)
 	}
 
 	reloaded, err := NewFileStore(path)
 	if err != nil {
 		t.Fatalf("重新加载 FileStore 返回错误: %v", err)
 	}
-	if got := reloaded.Snapshot()["reward:campaign"]; !got.ExpiresAt.Equal(expiresAt) {
-		t.Fatalf("持久化过期时间不匹配: %#v", got)
+	snapshot := reloaded.Snapshot()
+	if got := snapshot["reward:campaign"]; got.MinutesWatched != 5 || !got.CompletedAt.Equal(now) || !got.ExpiresAt.Equal(expiresAt) {
+		t.Fatalf("持久化进度不匹配: %#v", got)
+	}
+
+	completed := CompletedCampaignIDs(snapshot)
+	if _, ok := completed["reward:campaign"]; !ok {
+		t.Fatalf("CompletedCampaignIDs 应包含已完成 reward campaign: %#v", completed)
 	}
 }
 
-func TestFileStorePruneExpiredRemovesOnlyExpiredRecordsWithExpiry(t *testing.T) {
+func TestFileStorePruneExpiredRemovesOnlyRecordsPastGracePeriod(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "reward-progress.json")
@@ -110,19 +83,13 @@ func TestFileStorePruneExpiredRemovesOnlyExpiredRecordsWithExpiry(t *testing.T) 
 	if _, err := store.RecordCompletion("reward:fresh", "reward:drop-fresh", 5, now.Add(-time.Hour), now.Add(-6*24*time.Hour)); err != nil {
 		t.Fatalf("写入宽限期内记录失败: %v", err)
 	}
-	if _, err := store.RecordProgress("reward:legacy-stale", "reward:drop-legacy-stale", 5, true, now.Add(-30*24*time.Hour)); err != nil {
-		t.Fatalf("写入旧格式过期记录失败: %v", err)
-	}
-	if _, err := store.RecordProgress("reward:legacy-fresh", "reward:drop-legacy-fresh", 5, true, now.Add(-time.Hour)); err != nil {
-		t.Fatalf("写入旧格式新鲜记录失败: %v", err)
-	}
 
 	removed, err := store.PruneExpired(now, 7*24*time.Hour)
 	if err != nil {
 		t.Fatalf("PruneExpired 返回错误: %v", err)
 	}
-	if removed != 2 {
-		t.Fatalf("应清理过期记录与陈旧的旧格式记录: %d", removed)
+	if removed != 1 {
+		t.Fatalf("应只清理过了宽限期的记录: %d", removed)
 	}
 
 	reloaded, err := NewFileStore(path)
@@ -136,29 +103,24 @@ func TestFileStorePruneExpiredRemovesOnlyExpiredRecordsWithExpiry(t *testing.T) 
 	if _, ok := snapshot["reward:fresh"]; !ok {
 		t.Fatalf("宽限期内记录不应被清理: %#v", snapshot)
 	}
-	if _, ok := snapshot["reward:legacy-stale"]; ok {
-		t.Fatalf("无 ExpiresAt 的陈旧记录应按更新时间清理, 否则文件只增不减: %#v", snapshot)
-	}
-	if _, ok := snapshot["reward:legacy-fresh"]; !ok {
-		t.Fatalf("无 ExpiresAt 但仍在宽限期内的记录不应被清理: %#v", snapshot)
-	}
 }
 
-func TestFileStoreRecordProgressDoesNotRegressMinutesOrCompletionTime(t *testing.T) {
+func TestFileStoreRecordCompletionDoesNotRegressMinutesOrCompletionTime(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "reward-progress.json")
 	completedAt := time.Date(2026, 5, 31, 13, 0, 0, 0, time.UTC)
+	expiresAt := completedAt.Add(24 * time.Hour)
 	store, err := NewFileStore(path)
 	if err != nil {
 		t.Fatalf("NewFileStore 返回错误: %v", err)
 	}
 
-	if _, err := store.RecordProgress("reward:campaign", "reward:drop", 5, true, completedAt); err != nil {
+	if _, err := store.RecordCompletion("reward:campaign", "reward:drop", 5, completedAt, expiresAt); err != nil {
 		t.Fatalf("写入完成进度失败: %v", err)
 	}
 	later := completedAt.Add(time.Hour)
-	progress, err := store.RecordProgress("reward:campaign", "reward:drop", 3, true, later)
+	progress, err := store.RecordCompletion("reward:campaign", "reward:drop", 3, later, expiresAt)
 	if err != nil {
 		t.Fatalf("再次写入进度失败: %v", err)
 	}

@@ -20,7 +20,7 @@ func (f *fakeWatchProgress) Snapshot() []progress.Entry {
 	return f.entries
 }
 
-func (f *fakeWatchProgress) Record(campaignID string, dropID string, minutesWatched int, expiresAt time.Time, _ time.Time) error {
+func (f *fakeWatchProgress) Record(campaignID string, dropID string, minutesWatched int, expiresAt time.Time) error {
 	f.entries = append(f.entries, progress.Entry{
 		CampaignID:     campaignID,
 		DropID:         dropID,
@@ -44,9 +44,9 @@ func badgeMilestoneCampaign(t *testing.T, now time.Time) *domain.DropsCampaign {
 		StartsAt: now.Add(-time.Hour), EndsAt: now.Add(24 * time.Hour),
 		Drops: []domain.TimedDropSpec{
 			{ID: "bronze", Name: "EWC Bronze", StartsAt: now.Add(-time.Hour), EndsAt: now.Add(24 * time.Hour), RequiredMinutes: 60,
-				Benefits: []domain.Benefit{{ID: "bronze", Name: "Bronze", Type: domain.BenefitTypeBadge}}},
+				Benefits: []domain.Benefit{{ID: "bronze", Type: domain.BenefitTypeBadge}}},
 			{ID: "diamond", Name: "EWC 2026 (Diamond) Reward Group", StartsAt: now.Add(-time.Hour), EndsAt: now.Add(24 * time.Hour), RequiredMinutes: 720,
-				Benefits: []domain.Benefit{{ID: "diamond", Name: "Diamond", Type: domain.BenefitTypeBadge}}},
+				Benefits: []domain.Benefit{{ID: "diamond", Type: domain.BenefitTypeBadge}}},
 		},
 	})
 }
@@ -176,7 +176,7 @@ func TestChannelIsKeptWhenAnotherCampaignStillEarnable(t *testing.T) {
 		AllowedChannels: []domain.Channel{{ID: 1, Login: "esix_france", ACLBased: true}},
 		Drops: []domain.TimedDropSpec{
 			{ID: "pack", Name: "Esports Pack", StartsAt: now.Add(-time.Hour), EndsAt: now.Add(24 * time.Hour), RequiredMinutes: 720, RealCurrentMinutes: 300,
-				Benefits: []domain.Benefit{{ID: "pack", Name: "Pack", Type: domain.BenefitTypeDirectEntitlement}}},
+				Benefits: []domain.Benefit{{ID: "pack", Type: domain.BenefitTypeDirectEntitlement}}},
 		},
 	})
 

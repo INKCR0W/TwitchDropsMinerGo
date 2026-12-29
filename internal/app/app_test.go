@@ -76,10 +76,7 @@ func TestRunPersistsLifecycleState(t *testing.T) {
 	stop := start.Add(2 * time.Minute)
 	nowValues := []time.Time{start, stop}
 	store := &memoryStateStore{
-		state: RuntimeState{
-			SchemaVersion: 1,
-			RunCount:      4,
-		},
+		state: RuntimeState{RunCount: 4},
 	}
 
 	application, err := New(Options{
@@ -115,9 +112,6 @@ func TestRunPersistsLifecycleState(t *testing.T) {
 
 	if store.state.RunCount != 5 {
 		t.Fatalf("期望 run_count 为 5，实际为 %d", store.state.RunCount)
-	}
-	if store.state.SchemaVersion != stateSchemaVersion {
-		t.Fatalf("SchemaVersion 不匹配: %d", store.state.SchemaVersion)
 	}
 	if store.state.Running {
 		t.Fatal("停止后 running 应为 false")

@@ -14,7 +14,7 @@ Windows 运行 `miner-server.exe`。源码运行使用 `go run ./cmd/miner-serve
 
 首次在终端启动，按提示用日常浏览器打开登录链接，再将登录后的完整地址粘贴回终端。输入不会回显，登录成功后自动保存。
 
-换账号先停止服务，再运行 `./miner-server -login`。
+换账号或登录失效时先停止服务，运行 `./miner-server -login`，再重新启动。
 
 ## Docker 部署
 
@@ -26,7 +26,7 @@ docker compose up -d
 docker compose logs -f miner
 ```
 
-登录链接可在自己的电脑或手机上打开。换账号时先执行 `docker compose stop miner`，再重复登录和启动命令。
+登录链接可在自己的电脑或手机上打开。换账号或登录失效时先执行 `docker compose stop miner`，再重复登录和启动命令。
 
 Linux 上容器默认以 root 运行，`runtime/` 里的配置和日志要用 `sudo` 查看、编辑。想用普通用户编辑：
 

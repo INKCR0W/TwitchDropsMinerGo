@@ -1,9 +1,7 @@
 package main
 
 import (
-	"bytes"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,24 +15,19 @@ import (
 	"twitchdropsminergo/internal/runtime"
 )
 
-type portableFixture struct {
-	layout      runtime.Layout
-	state       *portableAuthState
-	client      *httpclient.Client
-	address     *url.URL
-	logs        bytes.Buffer
-	oldStatus   atomic.Int32
-	newStatus   atomic.Int32
-	newUserID   atomic.Int64
-	oldCalls    atomic.Int32
-	newCalls    atomic.Int32
-	deviceCalls atomic.Int32
+type authFixture struct {
+	layout         runtime.Layout
+	state          *auth.State
+	client         *httpclient.Client
+	address        *url.URL
+	validateStatus atomic.Int32
+	validations    atomic.Int32
 
 	stallValidation atomic.Bool // 校验请求一直不响应
 	stalled         chan struct{}
 }
 
-func (f *portableFixture) waitForStalledValidation(t *testing.T) {
+func (f *authFixture) waitForStalledValidation(t *testing.T) {
 	t.Helper()
 	select {
 	case <-f.stalled:
@@ -43,9 +36,9 @@ func (f *portableFixture) waitForStalledValidation(t *testing.T) {
 	}
 }
 
-func newPortableFixture(t *testing.T, cookie string) *portableFixture {
+func newAuthFixture(t *testing.T) *authFixture {
 	t.Helper()
-	f := &portableFixture{stalled: make(chan struct{}, 1)}
+	f := &authFixture{stalled: make(chan struct{}, 1)}
 	var err error
 	f.layout, err = runtime.ResolveLayout(t.TempDir())
 	if err != nil {
@@ -54,12 +47,9 @@ func newPortableFixture(t *testing.T, cookie string) *portableFixture {
 	if err := f.layout.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	f.oldStatus.Store(http.StatusOK)
-	f.newStatus.Store(http.StatusOK)
-	f.newUserID.Store(42)
+	f.validateStatus.Store(http.StatusOK)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
-			f.deviceCalls.Add(1)
 			http.SetCookie(w, &http.Cookie{Name: "unique_id", Value: "device", Path: "/"})
 			return
 		}
@@ -73,21 +63,15 @@ func newPortableFixture(t *testing.T, cookie string) *portableFixture {
 			<-r.Context().Done()
 			return
 		}
-		status, user := int(f.oldStatus.Load()), "7"
-		switch r.Header.Get("Authorization") {
-		case "OAuth old-token":
-			f.oldCalls.Add(1)
-		case "OAuth new-token":
-			f.newCalls.Add(1)
-			status, user = int(f.newStatus.Load()), fmt.Sprint(f.newUserID.Load())
-		default:
+		if r.Header.Get("Authorization") != "OAuth token" {
 			t.Error("意外的令牌校验")
 			w.WriteHeader(401)
 			return
 		}
+		f.validations.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_, _ = fmt.Fprintf(w, `{"client_id":%q,"user_id":%q}`, httpclient.AndroidAppClient.ClientID, user)
+		w.WriteHeader(int(f.validateStatus.Load()))
+		_, _ = fmt.Fprintf(w, `{"client_id":%q,"user_id":"7"}`, httpclient.AndroidAppClient.ClientID)
 	}))
 	t.Cleanup(server.Close)
 	info := httpclient.AndroidAppClient
@@ -105,26 +89,16 @@ func newPortableFixture(t *testing.T, cookie string) *portableFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cookie != "" {
-		f.client.CookieJar().SetCookies(f.address, []*http.Cookie{
-			{Name: "auth-token", Value: cookie, Path: "/"},
-			{Name: "persistent", Value: "7", Path: "/"},
-		})
-	}
+	f.client.CookieJar().SetCookies(f.address, []*http.Cookie{
+		{Name: "auth-token", Value: "token", Path: "/"},
+		{Name: "persistent", Value: "7", Path: "/"},
+	})
 	if err := f.client.CookieJar().Save(); err != nil {
 		t.Fatal(err)
 	}
-	base, err := auth.New(auth.Options{HTTPClient: f.client, ClientInfo: info, ValidateEndpoint: server.URL + "/validate"})
+	f.state, err = auth.New(auth.Options{HTTPClient: f.client, ClientInfo: info, ValidateEndpoint: server.URL + "/validate"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.state = &portableAuthState{State: base, sessionFile: f.layout.SessionFile, logger: slog.New(slog.NewTextHandler(&f.logs, nil))}
 	return f
-}
-
-func writePortableSession(t *testing.T, path string) {
-	t.Helper()
-	if err := auth.WriteSession(path, auth.Session{Version: auth.SessionVersion, ClientID: httpclient.AndroidAppClient.ClientID, AccessToken: "new-token"}); err != nil {
-		t.Fatal(err)
-	}
 }

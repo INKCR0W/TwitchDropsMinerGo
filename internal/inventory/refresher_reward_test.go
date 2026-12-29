@@ -119,7 +119,6 @@ func TestRefresherRefreshSkipsLocallyCompletedRewardCampaigns(t *testing.T) {
 				DropID:         "reward:8659c1c1-5926-11f1-a66f-0a58a9feac02",
 				MinutesWatched: 5,
 				CompletedAt:    now.Add(-time.Minute),
-				UpdatedAt:      now.Add(-time.Minute),
 			},
 		},
 	})
@@ -176,7 +175,6 @@ func TestRefresherRefreshRestoresRewardCampaignLocalMinutes(t *testing.T) {
 				CampaignID:     "reward:a62275d9-9fa6-43b8-9020-6ea9ebe4114b",
 				DropID:         "reward:8659c1c1-5926-11f1-a66f-0a58a9feac02",
 				MinutesWatched: 3,
-				UpdatedAt:      now.Add(-time.Minute),
 			},
 		},
 	})
@@ -250,7 +248,6 @@ func TestRefresherUpdateRewardProgressCanRunDuringRefresh(t *testing.T) {
 				CampaignID:     "reward:a62275d9-9fa6-43b8-9020-6ea9ebe4114b",
 				DropID:         "reward:8659c1c1-5926-11f1-a66f-0a58a9feac02",
 				MinutesWatched: i % 5,
-				UpdatedAt:      now.Add(time.Duration(i) * time.Second),
 			},
 		})
 

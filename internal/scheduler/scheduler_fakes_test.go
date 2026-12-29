@@ -185,10 +185,6 @@ func (f *fakeRewardProgressStore) Snapshot() map[string]rewards.Progress {
 	return cloned
 }
 
-func (f *fakeRewardProgressStore) RecordProgress(campaignID string, dropID string, minutesWatched int, completed bool, now time.Time) (rewards.Progress, error) {
-	return f.recordProgress(campaignID, dropID, minutesWatched, completed, now, time.Time{})
-}
-
 func (f *fakeRewardProgressStore) RecordCompletion(campaignID string, dropID string, minutesWatched int, now time.Time, expiresAt time.Time) (rewards.Progress, error) {
 	return f.recordProgress(campaignID, dropID, minutesWatched, true, now, expiresAt)
 }
@@ -213,10 +209,7 @@ func (f *fakeRewardProgressStore) recordProgress(campaignID string, dropID strin
 	if completed && progress.CompletedAt.IsZero() {
 		progress.CompletedAt = now.UTC()
 	}
-	if !expiresAt.IsZero() {
-		progress.ExpiresAt = expiresAt.UTC()
-	}
-	progress.UpdatedAt = now.UTC()
+	progress.ExpiresAt = expiresAt.UTC()
 	f.progress[campaignID] = progress
 	f.records = append(f.records, progress)
 	return progress, f.err
@@ -232,7 +225,7 @@ func (f *fakeRewardProgressStore) PruneExpired(now time.Time, gracePeriod time.D
 	now = now.UTC()
 	removed := 0
 	for campaignID, progress := range f.progress {
-		if progress.ExpiresAt.IsZero() || now.Before(progress.ExpiresAt.Add(gracePeriod)) {
+		if now.Before(progress.ExpiresAt.Add(gracePeriod)) {
 			continue
 		}
 		delete(f.progress, campaignID)

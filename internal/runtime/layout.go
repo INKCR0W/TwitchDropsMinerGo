@@ -8,19 +8,16 @@ import (
 )
 
 const DefaultRootDir = "runtime"
-const SessionFileName = "android-session.json"
 
 type Layout struct {
-	RootDir          string
-	SettingsFile     string
-	PendingLoginFile string
-	StateDir         string
-	StateFile        string
-	CookiesFile      string
-	SessionFile      string
-	LogsDir          string
-	LogFile          string
-	LockFile         string
+	RootDir      string
+	SettingsFile string
+	StateDir     string
+	StateFile    string
+	CookiesFile  string
+	LogsDir      string
+	LogFile      string
+	LockFile     string
 }
 
 func ResolveLayout(rootDir string) (Layout, error) {
@@ -39,16 +36,14 @@ func ResolveLayout(rootDir string) (Layout, error) {
 	logsDir := filepath.Join(absoluteRoot, "logs")
 
 	return Layout{
-		RootDir:          absoluteRoot,
-		SettingsFile:     filepath.Join(absoluteRoot, "settings.json"),
-		PendingLoginFile: filepath.Join(absoluteRoot, "pending_login.txt"),
-		StateDir:         stateDir,
-		StateFile:        filepath.Join(stateDir, "state.json"),
-		CookiesFile:      filepath.Join(stateDir, "cookies.json"),
-		SessionFile:      filepath.Join(stateDir, SessionFileName),
-		LogsDir:          logsDir,
-		LogFile:          filepath.Join(logsDir, "miner-server.log"),
-		LockFile:         filepath.Join(absoluteRoot, "lock.file"),
+		RootDir:      absoluteRoot,
+		SettingsFile: filepath.Join(absoluteRoot, "settings.json"),
+		StateDir:     stateDir,
+		StateFile:    filepath.Join(stateDir, "state.json"),
+		CookiesFile:  filepath.Join(stateDir, "cookies.json"),
+		LogsDir:      logsDir,
+		LogFile:      filepath.Join(logsDir, "miner-server.log"),
+		LockFile:     filepath.Join(absoluteRoot, "lock.file"),
 	}, nil
 }
 

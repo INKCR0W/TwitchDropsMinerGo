@@ -138,7 +138,7 @@ func TestNewPersistentJarStartsEmptyWhenCorruptFileIsPartiallyDecodable(t *testi
 
 	path := filepath.Join(t.TempDir(), "cookies.json")
 	// 语法合法但字段类型错误：json 会边报错边把可解码的条目填进去
-	content := `{"schema_version":1,"cookies":{"https://www.twitch.tv/":[` +
+	content := `{"cookies":{"https://www.twitch.tv/":[` +
 		`{"name":"auth-token","value":"stale","path":"/","domain":"www.twitch.tv"},` +
 		`{"name":"broken","value":123}]}}`
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {

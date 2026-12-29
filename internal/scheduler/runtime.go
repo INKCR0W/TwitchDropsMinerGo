@@ -143,9 +143,6 @@ func (s *Scheduler) StatusSnapshot() StatusSnapshot {
 	}
 	s.mu.RUnlock()
 
-	authSnapshot := s.authState.Snapshot()
-	status.AuthenticatedUserID = authSnapshot.UserID
-
 	if provider, ok := s.pubsub.(pubsubStatusProvider); ok {
 		status.PubSub = provider.Status()
 	}

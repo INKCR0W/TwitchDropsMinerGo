@@ -14,14 +14,11 @@ import (
 	"twitchdropsminergo/internal/storage"
 )
 
-const schemaVersion = 1
-
 type Entry struct {
 	CampaignID     string    `json:"campaign_id"`
 	DropID         string    `json:"drop_id"`
 	MinutesWatched int       `json:"minutes_watched"`
 	ExpiresAt      time.Time `json:"expires_at,omitzero"`
-	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // FileStore 以内存为准，返回保存错误时改动仍然生效，由下一次 Record、PruneExpired 或 Flush 补写
@@ -33,8 +30,7 @@ type FileStore struct {
 }
 
 type persisted struct {
-	SchemaVersion int              `json:"schema_version"`
-	Entries       map[string]Entry `json:"entries"`
+	Entries map[string]Entry `json:"entries"`
 }
 
 func NewFileStore(path string) (*FileStore, error) {
@@ -43,7 +39,7 @@ func NewFileStore(path string) (*FileStore, error) {
 		return nil, fmt.Errorf("观看进度文件路径不能为空")
 	}
 
-	data, quarantine, err := storage.LoadOrQuarantine(path, defaultPersisted())
+	data, quarantine, err := storage.LoadOrQuarantine(path, persisted{})
 	if err != nil {
 		return nil, fmt.Errorf("加载观看进度失败: %w", err)
 	}
@@ -79,7 +75,7 @@ func (s *FileStore) Snapshot() []Entry {
 	return entries
 }
 
-func (s *FileStore) Record(campaignID string, dropID string, minutesWatched int, expiresAt time.Time, now time.Time) error {
+func (s *FileStore) Record(campaignID string, dropID string, minutesWatched int, expiresAt time.Time) error {
 	if s == nil {
 		return fmt.Errorf("观看进度存储未初始化")
 	}
@@ -103,7 +99,6 @@ func (s *FileStore) Record(campaignID string, dropID string, minutesWatched int,
 			DropID:         dropID,
 			MinutesWatched: minutesWatched,
 			ExpiresAt:      expiresAt.UTC(),
-			UpdatedAt:      now.UTC(),
 		}
 		s.file.MarkChanged()
 	}
@@ -121,7 +116,7 @@ func (s *FileStore) PruneExpired(now time.Time) (int, error) {
 	now = now.UTC()
 	removed := 0
 	for key, entry := range s.data.Entries {
-		if entry.ExpiresAt.IsZero() || !now.Before(entry.ExpiresAt) {
+		if !now.Before(entry.ExpiresAt) {
 			delete(s.data.Entries, key)
 			removed++
 		}
@@ -148,8 +143,4 @@ func (s *FileStore) flushLocked() error {
 
 func entryKey(campaignID string, dropID string) string {
 	return campaignID + "#" + dropID
-}
-
-func defaultPersisted() persisted {
-	return persisted{SchemaVersion: schemaVersion, Entries: make(map[string]Entry)}
 }

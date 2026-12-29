@@ -14,7 +14,7 @@ func TestContextMutexAllowsOneHolder(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const holders = 10
 		var (
-			mutex ContextMutex
+			mutex contextMutex
 			group sync.WaitGroup
 			held  bool
 		)
@@ -44,7 +44,7 @@ func TestContextMutexAllowsOneHolder(t *testing.T) {
 func TestContextMutexWaiterLeavesWhenContextEnds(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		var mutex ContextMutex
+		var mutex contextMutex
 		if err := mutex.Lock(t.Context()); err != nil {
 			t.Fatal(err)
 		}

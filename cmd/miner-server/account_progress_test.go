@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"twitchdropsminergo/internal/auth"
 	"twitchdropsminergo/internal/progress"
 	"twitchdropsminergo/internal/rewards"
 	"twitchdropsminergo/internal/runtime"
@@ -29,10 +30,10 @@ type progressLogRecord struct {
 	ProgressFile string   `json:"progress_file"`
 }
 
-func openAccountProgress(t *testing.T, state *portableAuthState, layout runtime.Layout) (accountProgressStores, []progressLogRecord, error) {
+func openAccountProgress(t *testing.T, state *auth.State, layout runtime.Layout) (accountProgressStores, []progressLogRecord, error) {
 	t.Helper()
 	var output bytes.Buffer
-	stores, err := initializeAccountProgress(t.Context(), layout, state, slog.New(slog.NewJSONHandler(&output, nil)))
+	stores, err := initializeAccountProgress(layout, state, slog.New(slog.NewJSONHandler(&output, nil)))
 	var records []progressLogRecord
 	for decoder := json.NewDecoder(&output); ; {
 		var record progressLogRecord
@@ -49,7 +50,7 @@ func progressWarnings(records []progressLogRecord) []progressLogRecord {
 	return slices.DeleteFunc(slices.Clone(records), func(record progressLogRecord) bool { return record.Level != "WARN" })
 }
 
-func newAccountFiles(t *testing.T, state *portableAuthState) (runtime.Layout, runtime.ProgressFiles) {
+func newAccountFiles(t *testing.T, state *auth.State) (runtime.Layout, runtime.ProgressFiles) {
 	t.Helper()
 	layout, err := runtime.ResolveLayout(t.TempDir())
 	if err != nil {
@@ -65,9 +66,9 @@ func newAccountFiles(t *testing.T, state *portableAuthState) (runtime.Layout, ru
 	return layout, files
 }
 
-func validatedPortableState(t *testing.T) *portableAuthState {
+func validatedAuthState(t *testing.T) *auth.State {
 	t.Helper()
-	state := newPortableFixture(t, "old-token").state
+	state := newAuthFixture(t).state
 	if err := state.Validate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -77,16 +78,16 @@ func validatedPortableState(t *testing.T) *portableAuthState {
 func recordBothProgress(t *testing.T, stores accountProgressStores) {
 	t.Helper()
 	now := time.Now().UTC()
-	if _, err := stores.rewards.RecordProgress("reward-campaign", "drop", 4, false, now); err != nil {
+	if _, err := stores.rewards.RecordPartialProgress("reward-campaign", "drop", 4, now, now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := stores.watch.Record("watch-campaign", "drop", 20, now.Add(time.Hour), now); err != nil {
+	if err := stores.watch.Record("watch-campaign", "drop", 20, now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestAccountProgressWarnsWhenFileIsCorrupt(t *testing.T) {
-	state := validatedPortableState(t)
+	state := validatedAuthState(t)
 	for _, target := range []struct {
 		name string
 		path func(runtime.ProgressFiles) string
@@ -122,7 +123,7 @@ func TestAccountProgressWarnsWhenFileIsCorrupt(t *testing.T) {
 }
 
 func TestAccountProgressWarnsEvenIfNextStoreFails(t *testing.T) {
-	state := validatedPortableState(t)
+	state := validatedAuthState(t)
 	layout, files := newAccountFiles(t, state)
 	if err := os.WriteFile(files.RewardsFile, []byte("{broken"), 0o600); err != nil {
 		t.Fatal(err)
@@ -141,7 +142,7 @@ func TestAccountProgressWarnsEvenIfNextStoreFails(t *testing.T) {
 }
 
 func TestAccountProgressRestoresBackupQuietly(t *testing.T) {
-	state := validatedPortableState(t)
+	state := validatedAuthState(t)
 	layout, files := newAccountFiles(t, state)
 	stores, _, err := openAccountProgress(t, state, layout)
 	if err != nil {
@@ -177,7 +178,7 @@ func TestAccountProgressRestoresBackupQuietly(t *testing.T) {
 }
 
 func TestAccountProgressLogsFilesInUse(t *testing.T) {
-	state := validatedPortableState(t)
+	state := validatedAuthState(t)
 	layout, _ := newAccountFiles(t, state)
 	stores, records, err := openAccountProgress(t, state, layout)
 	if err != nil {
@@ -239,7 +240,7 @@ func TestStoppedServiceSavesPendingProgress(t *testing.T) {
 				<-ctx.Done()
 				now := time.Now()
 				_, rewardErr := stores.rewards.RecordPartialProgress("reward", "drop", 4, now, now.Add(time.Hour))
-				watchErr := stores.watch.Record("watch", "drop", 20, now.Add(time.Hour), now)
+				watchErr := stores.watch.Record("watch", "drop", 20, now.Add(time.Hour))
 				if rewardErr == nil || watchErr == nil {
 					t.Errorf("磁盘不可写时应返回错误: reward=%v watch=%v", rewardErr, watchErr)
 				}

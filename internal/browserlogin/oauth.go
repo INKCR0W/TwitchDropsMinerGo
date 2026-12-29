@@ -54,7 +54,7 @@ func callbackToken(raw, state string) (string, error) {
 		return "", errors.New("本次 Twitch 授权未获批准")
 	}
 	token := values.Get("access_token")
-	if len(values["access_token"]) != 1 || token == "" || strings.ContainsAny(token, " \r\n\t") || !strings.EqualFold(values.Get("token_type"), "bearer") {
+	if len(values["access_token"]) != 1 || token == "" || strings.ContainsFunc(token, func(r rune) bool { return r < '!' || r > '~' }) || !strings.EqualFold(values.Get("token_type"), "bearer") {
 		return "", errors.New("授权回调缺少有效令牌")
 	}
 	return token, nil

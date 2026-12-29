@@ -117,7 +117,7 @@ func (b *miningBackend) Refresh(context.Context, inventory.RefreshOptions) (inve
 		StartsAt: time.Now().Add(-time.Hour), EndsAt: time.Now().Add(72 * time.Hour),
 		AllowedChannels: []domain.Channel{{ID: 1, Login: "first"}, {ID: 2, Login: "second"}},
 		Drops: []domain.TimedDropSpec{{
-			ID: "drop", Name: "Drop", Benefits: []domain.Benefit{{ID: "benefit", Name: "Reward", Type: domain.BenefitTypeDirectEntitlement}},
+			ID: "drop", Name: "Drop", Benefits: []domain.Benefit{{ID: "benefit", Type: domain.BenefitTypeDirectEntitlement}},
 			StartsAt: time.Now().Add(-time.Hour), EndsAt: time.Now().Add(72 * time.Hour),
 			RealCurrentMinutes: int(b.watched.Minutes()), RequiredMinutes: 1440,
 		}},

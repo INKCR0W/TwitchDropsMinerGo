@@ -77,9 +77,6 @@ func TestHealthcheckState(t *testing.T) {
 			s.Healthy = false
 			s.LastError = "代理拒绝连接"
 		}, wantErr: "代理拒绝连接"},
-		{name: "旧版本没有写原因", mutate: func(s *app.RuntimeState) {
-			s.Healthy = false
-		}, wantErr: "未知原因"},
 	}
 
 	for _, tc := range cases {

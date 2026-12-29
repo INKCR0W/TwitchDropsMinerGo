@@ -76,7 +76,6 @@ type AuthState interface {
 // RewardProgressStore 返回保存错误时改动仍须在内存中生效，由之后的调用补写
 type RewardProgressStore interface {
 	Snapshot() map[string]rewards.Progress
-	RecordProgress(campaignID string, dropID string, minutesWatched int, completed bool, now time.Time) (rewards.Progress, error)
 	RecordPartialProgress(campaignID string, dropID string, minutesWatched int, now time.Time, expiresAt time.Time) (rewards.Progress, error)
 	RecordCompletion(campaignID string, dropID string, minutesWatched int, now time.Time, expiresAt time.Time) (rewards.Progress, error)
 	PruneExpired(now time.Time, gracePeriod time.Duration) (int, error)
@@ -85,7 +84,7 @@ type RewardProgressStore interface {
 // WatchProgressStore 返回保存错误时改动仍须在内存中生效，由之后的调用补写
 type WatchProgressStore interface {
 	Snapshot() []progress.Entry
-	Record(campaignID string, dropID string, minutesWatched int, expiresAt time.Time, now time.Time) error
+	Record(campaignID string, dropID string, minutesWatched int, expiresAt time.Time) error
 	PruneExpired(now time.Time) (int, error)
 }
 
@@ -139,7 +138,6 @@ type StatusSnapshot struct {
 	InventoryCampaignCount int
 	InventoryDropCount     int
 	UserTopicUserID        int64
-	AuthenticatedUserID    int64
 	PubSub                 pubsub.Status
 }
 

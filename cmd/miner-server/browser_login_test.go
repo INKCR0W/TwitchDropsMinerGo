@@ -8,8 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -240,28 +238,6 @@ func TestLoginRetryEndsOnInterruptOrTimeLimit(t *testing.T) {
 	}
 }
 
-func TestLoginMentionsLeftoverSessionFile(t *testing.T) {
-	for _, leftover := range []bool{true, false} {
-		t.Run(strconv.FormatBool(leftover), func(t *testing.T) {
-			testLogin(t, func(t *testing.T, a *loginAttempt) {
-				serveTwitch(t, validateEndpoint(t, func(string) int { return http.StatusOK }))
-				if leftover {
-					writePortableSession(t, a.layout.SessionFile)
-				}
-				if code := a.run(t.Context(), nil); code != 0 {
-					t.Fatalf("登录失败: %s", a.logs.String())
-				}
-				if mentionsPath(a.logs.String(), a.layout.SessionFile) != leftover {
-					t.Fatalf("只应在会话文件存在时提示: %s", a.logs.String())
-				}
-				if _, err := os.Stat(a.layout.SessionFile); leftover != (err == nil) {
-					t.Fatalf("不应改动用户的会话文件: %v", err)
-				}
-			})
-		})
-	}
-}
-
 func TestBrowserLoginRejectsInvalidCallbackWithoutChangingCookies(t *testing.T) {
 	testLogin(t, func(t *testing.T, a *loginAttempt) {
 		serveTwitch(t, validateEndpoint(t, func(string) int {
@@ -281,9 +257,7 @@ func TestLoginArgsAreExclusive(t *testing.T) {
 	if err != nil || !options.Login || options.RuntimeDir != "test-runtime" {
 		t.Fatal("login options lost")
 	}
-	for _, args := range [][]string{{"-login", "-healthcheck"}, {"-login", "-import-session", "-"}} {
-		if _, err := parseArgs(args); err == nil {
-			t.Fatal("conflicting modes accepted")
-		}
+	if _, err := parseArgs([]string{"-login", "-healthcheck"}); err == nil {
+		t.Fatal("conflicting modes accepted")
 	}
 }

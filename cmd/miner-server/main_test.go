@@ -44,7 +44,7 @@ func TestBuildRuntimeObservationMapsSnapshots(t *testing.T) {
 			{
 				ID:                 "drop-1",
 				Name:               "Drop",
-				Benefits:           []domain.Benefit{{ID: "benefit-1", Name: "Reward", Type: domain.BenefitTypeDirectEntitlement}},
+				Benefits:           []domain.Benefit{{ID: "benefit-1", Type: domain.BenefitTypeDirectEntitlement}},
 				StartsAt:           now.Add(-time.Hour),
 				EndsAt:             now.Add(time.Hour),
 				ClaimID:            "claim-1",

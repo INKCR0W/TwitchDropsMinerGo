@@ -9,23 +9,12 @@ import (
 	"twitchdropsminergo/internal/storage"
 )
 
-const schemaVersion = 1
-
 type Progress struct {
 	CampaignID     string    `json:"campaign_id"`
 	DropID         string    `json:"drop_id"`
 	MinutesWatched int       `json:"minutes_watched"`
 	CompletedAt    time.Time `json:"completed_at,omitzero"`
 	ExpiresAt      time.Time `json:"expires_at,omitzero"`
-	UpdatedAt      time.Time `json:"updated_at"`
-}
-
-type Store interface {
-	Snapshot() map[string]Progress
-	RecordProgress(campaignID string, dropID string, minutesWatched int, completed bool, now time.Time) (Progress, error)
-	RecordPartialProgress(campaignID string, dropID string, minutesWatched int, now time.Time, expiresAt time.Time) (Progress, error)
-	RecordCompletion(campaignID string, dropID string, minutesWatched int, now time.Time, expiresAt time.Time) (Progress, error)
-	PruneExpired(now time.Time, gracePeriod time.Duration) (int, error)
 }
 
 // FileStore 以内存为准，返回保存错误时改动仍然生效，由下一次记录、PruneExpired 或 Flush 补写
@@ -37,8 +26,7 @@ type FileStore struct {
 }
 
 type persistedProgress struct {
-	SchemaVersion int                 `json:"schema_version"`
-	Progress      map[string]Progress `json:"progress"`
+	Progress map[string]Progress `json:"progress"`
 }
 
 func NewFileStore(path string) (*FileStore, error) {
@@ -47,11 +35,14 @@ func NewFileStore(path string) (*FileStore, error) {
 		return nil, fmt.Errorf("reward 进度文件路径不能为空")
 	}
 
-	data, quarantine, err := storage.LoadOrQuarantine(path, defaultPersistedProgress())
+	data, quarantine, err := storage.LoadOrQuarantine(path, persistedProgress{})
 	if err != nil {
 		return nil, fmt.Errorf("加载 reward 进度失败: %w", err)
 	}
-	return &FileStore{file: storage.NewWriteBack(path), data: normalizePersistedProgress(data), quarantine: quarantine}, nil
+	if data.Progress == nil {
+		data.Progress = make(map[string]Progress)
+	}
+	return &FileStore{file: storage.NewWriteBack(path), data: data, quarantine: quarantine}, nil
 }
 
 // Quarantine 返回打开时隔离的损坏文件，nil 表示数据正常加载
@@ -67,10 +58,6 @@ func (s *FileStore) Snapshot() map[string]Progress {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return cloneProgressMap(s.data.Progress)
-}
-
-func (s *FileStore) RecordProgress(campaignID string, dropID string, minutesWatched int, completed bool, now time.Time) (Progress, error) {
-	return s.recordProgress(campaignID, dropID, minutesWatched, completed, now, time.Time{})
 }
 
 func (s *FileStore) RecordCompletion(campaignID string, dropID string, minutesWatched int, now time.Time, expiresAt time.Time) (Progress, error) {
@@ -98,9 +85,6 @@ func (s *FileStore) recordProgress(campaignID string, dropID string, minutesWatc
 		minutesWatched = 0
 	}
 	now = now.UTC()
-	if !expiresAt.IsZero() {
-		expiresAt = expiresAt.UTC()
-	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -116,10 +100,7 @@ func (s *FileStore) recordProgress(campaignID string, dropID string, minutesWatc
 	if completed && current.CompletedAt.IsZero() {
 		current.CompletedAt = now
 	}
-	if !expiresAt.IsZero() {
-		current.ExpiresAt = expiresAt
-	}
-	current.UpdatedAt = now
+	current.ExpiresAt = expiresAt.UTC()
 	s.data.Progress[campaignID] = current
 	s.file.MarkChanged()
 	return current, s.flushLocked()
@@ -139,11 +120,7 @@ func (s *FileStore) PruneExpired(now time.Time, gracePeriod time.Duration) (int,
 
 	removed := 0
 	for campaignID, progress := range s.data.Progress {
-		deadline := progress.ExpiresAt
-		if deadline.IsZero() {
-			deadline = progress.UpdatedAt
-		}
-		if deadline.IsZero() || now.Before(deadline.Add(gracePeriod)) {
+		if now.Before(progress.ExpiresAt.Add(gracePeriod)) {
 			continue
 		}
 		delete(s.data.Progress, campaignID)
@@ -179,23 +156,6 @@ func CompletedCampaignIDs(progress map[string]Progress) map[string]struct{} {
 		completed[campaignID] = struct{}{}
 	}
 	return completed
-}
-
-func defaultPersistedProgress() persistedProgress {
-	return persistedProgress{
-		SchemaVersion: schemaVersion,
-		Progress:      map[string]Progress{},
-	}
-}
-
-func normalizePersistedProgress(data persistedProgress) persistedProgress {
-	if data.SchemaVersion < schemaVersion {
-		data.SchemaVersion = schemaVersion
-	}
-	if data.Progress == nil {
-		data.Progress = make(map[string]Progress)
-	}
-	return data
 }
 
 func cloneProgressMap(progress map[string]Progress) map[string]Progress {

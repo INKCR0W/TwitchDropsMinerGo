@@ -221,7 +221,7 @@ func TestSaveFailureOfOneStoreDoesNotSilenceTheOther(t *testing.T) {
 	watch, reward := openWatchProgress(t, watchPath), openRewardProgress(t, rewardPath)
 	storagetest.BlockSaves(t, watchPath)
 	storagetest.BlockSaves(t, rewardPath)
-	if err := watch.Record("campaign", "drop", 1, now.Add(time.Hour), now); err == nil {
+	if err := watch.Record("campaign", "drop", 1, now.Add(time.Hour)); err == nil {
 		t.Fatal("观看进度应保存失败")
 	}
 	if _, err := reward.RecordPartialProgress("reward", "drop", 1, now, now.Add(time.Hour)); err == nil {

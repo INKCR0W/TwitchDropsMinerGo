@@ -154,7 +154,7 @@ func TestRunServiceTimesOutWhenWorkerIgnoresCancellation(t *testing.T) {
 }
 
 func TestRunServiceStopsWhileTrackerValidationStalls(t *testing.T) {
-	f := newPortableFixture(t, "old-token")
+	f := newAuthFixture(t)
 	f.stallValidation.Store(true)
 	gqlClient, err := gql.NewClient(gql.ClientOptions{
 		HTTPClient:      f.client,
@@ -173,7 +173,7 @@ func TestRunServiceStopsWhileTrackerValidationStalls(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	refresherAuth := announcedAuthState{portableAuthState: f.state, validating: make(chan struct{}, 1)}
+	refresherAuth := announcedAuthState{State: f.state, validating: make(chan struct{}, 1)}
 	refresher, err := inventory.NewRefresher(inventory.Options{GQLClient: gqlClient, AuthState: refresherAuth})
 	if err != nil {
 		t.Fatal(err)
@@ -214,13 +214,13 @@ func TestRunServiceStopsWhileTrackerValidationStalls(t *testing.T) {
 
 // announcedAuthState 在开始校验前发出通知
 type announcedAuthState struct {
-	*portableAuthState
+	*auth.State
 	validating chan struct{}
 }
 
 func (s announcedAuthState) Validate(ctx context.Context) error {
 	s.validating <- struct{}{}
-	return s.portableAuthState.Validate(ctx)
+	return s.State.Validate(ctx)
 }
 
 type stubRunner struct {

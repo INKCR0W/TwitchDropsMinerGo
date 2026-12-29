@@ -33,10 +33,9 @@ func main() {
 }
 
 type cliOptions struct {
-	RuntimeDir    string
-	Healthcheck   bool
-	Login         bool
-	ImportSession string
+	RuntimeDir  string
+	Healthcheck bool
+	Login       bool
 }
 
 func run(args []string) int {
@@ -100,11 +99,6 @@ func run(args []string) int {
 	if options.Login {
 		return runBrowserLogin(ctx, layout, settings, logger, os.Stdin, os.Stdout)
 	}
-	if options.ImportSession != "" {
-		return runSessionImport(ctx, layout, settings, logger, options.ImportSession, os.Stdin, os.Stdout)
-	}
-
-	clearPendingLogin(logger, layout.PendingLoginFile)()
 
 	stateStore := storage.NewJSONFile(layout.StateFile, app.DefaultRuntimeState())
 	application, err := app.New(app.Options{
@@ -117,15 +111,9 @@ func run(args []string) int {
 		return 1
 	}
 
-	clientInfo := httpclient.AndroidAppClient
-	httpClient, err := httpclient.New(httpclient.Options{
-		Logger:      logger,
-		Settings:    application.Settings(),
-		CookiesPath: layout.CookiesFile,
-		ClientInfo:  clientInfo,
-	})
+	authState, httpClient, err := newAuthState(layout, application.Settings(), logger)
 	if err != nil {
-		return failRun(application, logger, "初始化 HTTP 客户端失败", err)
+		return failRun(application, logger, "初始化认证状态失败", err)
 	}
 	defer func() {
 		if closeErr := httpClient.Close(); closeErr != nil {
@@ -133,22 +121,12 @@ func run(args []string) int {
 		}
 	}()
 
-	baseAuthState, err := auth.New(auth.Options{
-		Logger:               logger,
-		HTTPClient:           httpClient,
-		ClientInfo:           clientInfo,
-		DeviceCodeHandler:    deviceCodeNotifier(logger, os.Stdout, layout.PendingLoginFile),
-		AuthenticatedHandler: clearPendingLogin(logger, layout.PendingLoginFile),
-	})
-	if err != nil {
-		return failRun(application, logger, "初始化认证状态失败", err)
-	}
-	authState := &portableAuthState{State: baseAuthState, sessionFile: layout.SessionFile, logger: logger}
-	login := browserLogin{state: baseAuthState, layout: layout, logger: logger, input: os.Stdin, output: os.Stdout}
+	login := browserLogin{state: authState, layout: layout, input: os.Stdin, output: os.Stdout}
 	if err := ensureStartupLogin(ctx, term.IsTerminal(int(os.Stdin.Fd())), authState.Validate, login.run, logger); err != nil {
 		return failStartup(ctx, application, logger, "启动前登录失败", err)
 	}
 
+	clientInfo := httpclient.AndroidAppClient
 	gqlClient, err := gql.NewClient(gql.ClientOptions{
 		HTTPClient: httpClient,
 		ClientInfo: clientInfo,
@@ -166,9 +144,9 @@ func run(args []string) int {
 	if err := waitForAuthentication(ctx, authState.Validate, application, logger); err != nil {
 		return failStartup(ctx, application, logger, "启动认证失败", err)
 	}
-	accountProgress, err := initializeAccountProgress(ctx, layout, authState, logger)
+	accountProgress, err := initializeAccountProgress(layout, authState, logger)
 	if err != nil {
-		return failStartup(ctx, application, logger, "初始化账号进度存储失败", err)
+		return failRun(application, logger, "初始化账号进度存储失败", err)
 	}
 	rewardProgress, watchProgress := accountProgress.rewards, accountProgress.watch
 
@@ -240,6 +218,23 @@ func run(args []string) int {
 	return 0
 }
 
+func newAuthState(layout runtime.Layout, settings config.Settings, logger *slog.Logger) (*auth.State, *httpclient.Client, error) {
+	client, err := httpclient.New(httpclient.Options{
+		Logger:      logger,
+		Settings:    settings,
+		CookiesPath: layout.CookiesFile,
+		ClientInfo:  httpclient.AndroidAppClient,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	state, err := auth.New(auth.Options{Logger: logger, HTTPClient: client, ClientInfo: httpclient.AndroidAppClient})
+	if err != nil {
+		return nil, nil, errors.Join(err, client.Close())
+	}
+	return state, client, nil
+}
+
 func parseArgs(args []string) (cliOptions, error) {
 	var options cliOptions
 
@@ -248,7 +243,6 @@ func parseArgs(args []string) (cliOptions, error) {
 	flagSet.StringVar(&options.RuntimeDir, "runtime-dir", runtime.DefaultRootDir, "运行目录")
 	flagSet.BoolVar(&options.Login, "login", false, "在浏览器完成登录并保存 Cookie 后退出")
 	flagSet.BoolVar(&options.Healthcheck, "healthcheck", false, "健康检查模式")
-	flagSet.StringVar(&options.ImportSession, "import-session", "", "导入 Android 浏览器会话后退出，- 表示标准输入")
 
 	if err := flagSet.Parse(args); err != nil {
 		return cliOptions{}, err
@@ -257,8 +251,8 @@ func parseArgs(args []string) (cliOptions, error) {
 	if flagSet.NArg() > 0 {
 		return cliOptions{}, fmt.Errorf("不支持的位置参数: %s", strings.Join(flagSet.Args(), " "))
 	}
-	if options.Healthcheck && (options.ImportSession != "" || options.Login) || options.Login && options.ImportSession != "" {
-		return cliOptions{}, fmt.Errorf("healthcheck、login 与 import-session 不能同时使用")
+	if options.Healthcheck && options.Login {
+		return cliOptions{}, fmt.Errorf("healthcheck 与 login 不能同时使用")
 	}
 
 	return options, nil

@@ -6,8 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -15,11 +13,6 @@ import (
 
 	"twitchdropsminergo/internal/httpclient"
 )
-
-var loginClients = map[string]string{
-	"浏览器登录": httpclient.AndroidAppClient.ClientID,
-	"设备码登录": httpclient.TVAppClient.ClientID,
-}
 
 const savedToken = "saved-secret"
 
@@ -37,15 +30,14 @@ func respondWith(status int) func() int {
 }
 
 // newRevalidationFixture 返回 Cookie 中已有 token、尚未校验过的认证状态
-func newRevalidationFixture(t *testing.T, clientID string) *revalidationFixture {
+func newRevalidationFixture(t *testing.T) *revalidationFixture {
 	t.Helper()
 	f := &revalidationFixture{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	f.reply.Store(respondWith(http.StatusOK))
-	f.state, f.cookiesPath = sessionTestStateReplying(t, func() int {
+	f.state, f.cookiesPath = loginTestStateReplying(t, func() int {
 		f.requests.Add(1)
 		return f.reply.Load().(func() int)()
-	}, clientID, "42")
-	f.state.clientInfo.ClientID = clientID
+	}, httpclient.AndroidAppClient.ClientID, "42")
 	f.state.now = func() time.Time { return f.now }
 	f.state.logger = slog.New(slog.NewTextHandler(&f.logs, nil))
 	f.state.updatePersistentCookies(savedToken, "42")
@@ -84,63 +76,18 @@ func (f *revalidationFixture) warnings() int {
 	return strings.Count(f.logs.String(), "level=WARN")
 }
 
-// blockCookieFile 用普通文件占住 Cookie 所在目录的位置，让之后的保存都失败
-func (f *revalidationFixture) blockCookieFile(t *testing.T) {
-	t.Helper()
-	directory := filepath.Dir(f.cookiesPath)
-	if err := os.RemoveAll(directory); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(directory, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
+func TestInvalidateKeepsLoginUntilRevalidation(t *testing.T) {
+	f := newRevalidationFixture(t)
+	f.mustValidate(t)
 
-func TestRevalidatedLoginSurvivesCookieSaveFailure(t *testing.T) {
-	for name, clientID := range loginClients {
-		t.Run(name, func(t *testing.T) {
-			f := newRevalidationFixture(t, clientID)
-			f.mustValidate(t)
-			f.blockCookieFile(t)
-
-			f.now = f.now.Add(time.Hour)
-			f.mustRevalidate(t)
-			f.now = f.now.Add(time.Hour - time.Second)
-			f.mustValidateWithoutRequest(t)
-			if f.warnings() != 1 || !strings.Contains(f.logs.String(), "Cookie") {
-				t.Fatalf("应有一条保存失败的警告: %s", f.logs.String())
-			}
-			if strings.Contains(f.logs.String(), savedToken) {
-				t.Fatal("日志包含凭据")
-			}
-		})
+	f.state.Invalidate()
+	if snapshot := f.state.Snapshot(); snapshot.UserID != 42 || snapshot.AccessToken != savedToken {
+		t.Fatalf("等待复核期间登录信息不应丢失: user=%d", snapshot.UserID)
 	}
-}
-
-func TestNewLoginReportsCookieSaveFailure(t *testing.T) {
-	importSession := func(ctx context.Context, state *State) error {
-		return state.ImportSession(ctx, Session{Version: SessionVersion, ClientID: state.clientInfo.ClientID, AccessToken: "new-token"})
+	if got := f.state.Headers(HeadersOptions{GQL: true}).Get("Authorization"); got != "OAuth "+savedToken {
+		t.Fatal("等待复核期间不应发出匿名请求")
 	}
-	for name, clientID := range loginClients {
-		t.Run("首次登录/"+name, func(t *testing.T) {
-			f := newRevalidationFixture(t, clientID)
-			f.blockCookieFile(t)
-			for range 2 {
-				if err := f.state.Validate(t.Context()); err == nil || !strings.Contains(err.Error(), "保存认证 Cookie 失败") {
-					t.Fatalf("保存失败应一直报告，实际为 %v", err)
-				}
-			}
-		})
-	}
-	t.Run("导入", func(t *testing.T) {
-		f := newRevalidationFixture(t, httpclient.AndroidAppClient.ClientID)
-		f.mustValidate(t)
-		f.blockCookieFile(t)
-		if err := importSession(t.Context(), f.state); err == nil || !strings.Contains(err.Error(), "保存认证 Cookie 失败") {
-			t.Fatalf("保存失败应报告给导入方，实际为 %v", err)
-		}
-		f.mustValidateWithoutRequest(t)
-	})
+	f.mustRevalidate(t)
 }
 
 func TestLoginIsReusedWhileRevalidationIsUnavailable(t *testing.T) {
@@ -149,34 +96,32 @@ func TestLoginIsReusedWhileRevalidationIsUnavailable(t *testing.T) {
 		"限流":    respondWith(http.StatusTooManyRequests),
 		"网络错误":  func() int { panic(http.ErrAbortHandler) },
 	}
-	for clientName, clientID := range loginClients {
-		for failureName, failure := range failures {
-			t.Run(clientName+"/"+failureName, func(t *testing.T) {
-				f := newRevalidationFixture(t, clientID)
-				f.mustValidate(t)
+	for name, failure := range failures {
+		t.Run(name, func(t *testing.T) {
+			f := newRevalidationFixture(t)
+			f.mustValidate(t)
 
-				f.reply.Store(failure)
-				f.now = f.now.Add(time.Hour)
-				const failedCycles = 2
-				for range failedCycles {
-					f.mustRevalidate(t)
-					f.now = f.now.Add(time.Hour - time.Second)
-					f.mustValidateWithoutRequest(t)
-					f.now = f.now.Add(time.Second)
-				}
-				if f.warnings() != failedCycles {
-					t.Fatalf("每次沿用应只有一条警告: %s", f.logs.String())
-				}
-
-				f.reply.Store(respondWith(http.StatusOK))
+			f.reply.Store(failure)
+			f.now = f.now.Add(time.Hour)
+			const failedCycles = 2
+			for range failedCycles {
 				f.mustRevalidate(t)
 				f.now = f.now.Add(time.Hour - time.Second)
 				f.mustValidateWithoutRequest(t)
-				if f.warnings() != failedCycles {
-					t.Fatalf("恢复后不应再有警告: %s", f.logs.String())
-				}
-			})
-		}
+				f.now = f.now.Add(time.Second)
+			}
+			if f.warnings() != failedCycles {
+				t.Fatalf("每次沿用应只有一条警告: %s", f.logs.String())
+			}
+
+			f.reply.Store(respondWith(http.StatusOK))
+			f.mustRevalidate(t)
+			f.now = f.now.Add(time.Hour - time.Second)
+			f.mustValidateWithoutRequest(t)
+			if f.warnings() != failedCycles {
+				t.Fatalf("恢复后不应再有警告: %s", f.logs.String())
+			}
+		})
 	}
 }
 
@@ -215,7 +160,7 @@ func TestLoginIsNotReusedAfterRejectionOrUnexpectedReply(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newRevalidationFixture(t, httpclient.AndroidAppClient.ClientID)
+			f := newRevalidationFixture(t)
 			f.mustValidate(t)
 			f.now = f.now.Add(time.Hour)
 			reject(t, f)
@@ -233,7 +178,7 @@ func TestLoginIsNotReusedAfterRejectionOrUnexpectedReply(t *testing.T) {
 }
 
 func TestRequestedRevalidationReusesLoginOnlyWhileUnavailable(t *testing.T) {
-	f := newRevalidationFixture(t, httpclient.AndroidAppClient.ClientID)
+	f := newRevalidationFixture(t)
 	f.mustValidate(t)
 
 	f.reply.Store(respondWith(http.StatusServiceUnavailable))
@@ -249,7 +194,7 @@ func TestRequestedRevalidationReusesLoginOnlyWhileUnavailable(t *testing.T) {
 }
 
 func TestCanceledRevalidationIsNotReuse(t *testing.T) {
-	f := newRevalidationFixture(t, httpclient.AndroidAppClient.ClientID)
+	f := newRevalidationFixture(t)
 	f.mustValidate(t)
 	f.now = f.now.Add(time.Hour)
 	ctx, cancel := context.WithCancel(t.Context())

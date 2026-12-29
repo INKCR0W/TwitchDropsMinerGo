@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,16 +20,12 @@ type unlimited struct{}
 
 func (unlimited) Wait(context.Context) error { return nil }
 
-// newRunningService 返回已登录并绑定账号的认证状态，以及接到它的 GQL 客户端
-// reply 决定假 GQL 服务器对各个 Authorization 返回的状态码，可能被并发调用
-func newRunningService(t *testing.T, reply func(authorization string) int) (*portableFixture, *gql.Client) {
+// newRunningService 返回已登录的认证状态，以及接到它的 GQL 客户端
+// reply 决定假 GQL 服务器返回的状态码，可能被并发调用
+func newRunningService(t *testing.T, reply func() int) (*authFixture, *gql.Client) {
 	t.Helper()
-	f := newPortableFixture(t, "old-token")
-	f.newUserID.Store(7)
+	f := newAuthFixture(t)
 	if err := f.state.Validate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.state.BindUser(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -39,7 +34,7 @@ func newRunningService(t *testing.T, reply func(authorization string) int) (*por
 		if err != nil {
 			t.Errorf("读取 GQL 请求失败: %v", err)
 		}
-		status := reply(r.Header.Get("Authorization"))
+		status := reply()
 		w.WriteHeader(status)
 		switch {
 		case status != http.StatusOK:
@@ -64,13 +59,6 @@ func newRunningService(t *testing.T, reply func(authorization string) int) (*por
 	return f, client
 }
 
-func rejectOldToken(authorization string) int {
-	if authorization == "OAuth old-token" {
-		return http.StatusUnauthorized
-	}
-	return http.StatusOK
-}
-
 func queryInventory(ctx context.Context, client *gql.Client) error {
 	_, err := client.Do(ctx, gql.MustLookup(gql.OperationInventory))
 	return err
@@ -87,8 +75,8 @@ var gqlRequests = map[string]func(context.Context, *gql.Client) error{
 func TestRevokedTokenRequiresLoginOnFirstRejectedRequest(t *testing.T) {
 	for name, request := range gqlRequests {
 		t.Run(name, func(t *testing.T) {
-			f, client := newRunningService(t, rejectOldToken)
-			f.oldStatus.Store(http.StatusUnauthorized)
+			f, client := newRunningService(t, func() int { return http.StatusUnauthorized })
+			f.validateStatus.Store(http.StatusUnauthorized)
 			if err := request(t.Context(), client); !errors.Is(err, auth.ErrLoginRequired) {
 				t.Fatalf("应立即提示需要登录，实际为 %v", err)
 			}
@@ -99,45 +87,25 @@ func TestRevokedTokenRequiresLoginOnFirstRejectedRequest(t *testing.T) {
 	}
 }
 
-func TestRevokedTokenImportsNewSessionWithinSameRequest(t *testing.T) {
-	for name, request := range gqlRequests {
-		t.Run(name, func(t *testing.T) {
-			f, client := newRunningService(t, rejectOldToken)
-			f.oldStatus.Store(http.StatusUnauthorized)
-			writePortableSession(t, f.layout.SessionFile)
-			if err := request(t.Context(), client); err != nil {
-				t.Fatalf("导入新会话后应重试成功: %v", err)
-			}
-			if snapshot := f.state.Snapshot(); snapshot.UserID != 7 || snapshot.AccessToken != "new-token" {
-				t.Fatal("没有换用新会话")
-			}
-			if _, err := os.Stat(f.layout.SessionFile); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal("成功导入后未消耗交换文件")
-			}
-		})
-	}
-}
-
 func TestRejectedRequestKeepsLoginWhenRevalidationIsUnavailable(t *testing.T) {
 	var rejected atomic.Bool
 	rejected.Store(true)
-	f, client := newRunningService(t, func(string) int {
+	f, client := newRunningService(t, func() int {
 		if rejected.Load() {
 			return http.StatusUnauthorized
 		}
 		return http.StatusOK
 	})
-	f.oldStatus.Store(http.StatusServiceUnavailable)
-	writePortableSession(t, f.layout.SessionFile)
+	f.validateStatus.Store(http.StatusServiceUnavailable)
 	if err := queryInventory(t.Context(), client); err == nil || errors.Is(err, auth.ErrLoginRequired) || !strings.Contains(err.Error(), "token validate") {
 		t.Fatalf("应返回复核失败而不是需要登录，实际为 %v", err)
 	}
-	if snapshot := f.state.Snapshot(); snapshot.UserID != 7 || snapshot.AccessToken != "old-token" || f.newCalls.Load() != 0 {
-		t.Fatal("复核端点暂时出错时不应丢弃当前登录或导入新会话")
+	if snapshot := f.state.Snapshot(); snapshot.UserID != 7 || snapshot.AccessToken != "token" {
+		t.Fatal("复核端点暂时出错时不应丢弃当前登录")
 	}
 
 	rejected.Store(false)
-	f.oldStatus.Store(http.StatusOK)
+	f.validateStatus.Store(http.StatusOK)
 	if err := queryInventory(t.Context(), client); err != nil {
 		t.Fatalf("复核端点恢复后应继续使用原登录: %v", err)
 	}
@@ -148,14 +116,14 @@ func TestConcurrentRejectionsRevalidateAtMostOncePerRequest(t *testing.T) {
 	var received atomic.Int32
 	var allInFlight sync.WaitGroup
 	allInFlight.Add(concurrency)
-	f, client := newRunningService(t, func(string) int {
+	f, client := newRunningService(t, func() int {
 		if received.Add(1) <= concurrency {
 			allInFlight.Done()
 			allInFlight.Wait()
 		}
 		return http.StatusUnauthorized
 	})
-	validated := f.oldCalls.Load()
+	validated := f.validations.Load()
 
 	var requests sync.WaitGroup
 	for range concurrency {
@@ -171,41 +139,7 @@ func TestConcurrentRejectionsRevalidateAtMostOncePerRequest(t *testing.T) {
 	if received.Load() != 2*concurrency {
 		t.Fatalf("每个请求应只重试一次，共收到 %d 次", received.Load())
 	}
-	if revalidated := f.oldCalls.Load() - validated; revalidated < 1 || revalidated > concurrency {
+	if revalidated := f.validations.Load() - validated; revalidated < 1 || revalidated > concurrency {
 		t.Fatalf("复核次数超出范围: %d", revalidated)
-	}
-}
-
-func TestLateRejectionOfOldTokenKeepsImportedLogin(t *testing.T) {
-	var received atomic.Int32
-	arrived, release := make(chan struct{}), make(chan struct{})
-	f, client := newRunningService(t, func(authorization string) int {
-		if received.Add(1) == 1 {
-			close(arrived)
-			<-release
-		}
-		return rejectOldToken(authorization)
-	})
-	late := make(chan error, 1)
-	go func() { late <- queryInventory(t.Context(), client) }()
-	<-arrived
-
-	f.oldStatus.Store(http.StatusUnauthorized)
-	writePortableSession(t, f.layout.SessionFile)
-	importErr := queryInventory(t.Context(), client)
-	imported := f.newCalls.Load()
-	close(release)
-	lateErr := <-late
-	if importErr != nil || imported != 1 {
-		t.Fatalf("应先导入新会话: validated=%d err=%v", imported, importErr)
-	}
-	if lateErr != nil {
-		t.Fatalf("迟到的旧请求应换用新会话重试成功: %v", lateErr)
-	}
-	if err := queryInventory(t.Context(), client); err != nil {
-		t.Fatal(err)
-	}
-	if snapshot := f.state.Snapshot(); snapshot.UserID != 7 || snapshot.AccessToken != "new-token" || f.newCalls.Load() != 2 {
-		t.Fatalf("新会话最多多复核一次，实际校验 %d 次", f.newCalls.Load())
 	}
 }

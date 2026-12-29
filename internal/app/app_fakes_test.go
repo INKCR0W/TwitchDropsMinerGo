@@ -19,10 +19,6 @@ func (m *memoryStateStore) Load() (RuntimeState, error) {
 		return RuntimeState{}, m.loadErr
 	}
 
-	if m.state.SchemaVersion == 0 {
-		m.state.SchemaVersion = stateSchemaVersion
-	}
-
 	return m.state.clone(), nil
 }
 

@@ -6,11 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"twitchdropsminergo/internal/httpclient"
 )
+
+var ErrLoginRequired = errors.New("需要浏览器登录：请先停止服务，运行 miner-server -login（使用相同的 -runtime-dir）登录后再启动；Docker 使用 docker compose run --rm -it miner -login")
 
 // ErrValidateUnavailable 表示校验端点暂时没有给出结论，不说明登录是否有效
 var ErrValidateUnavailable = errors.New("请求 token validate 失败")
@@ -48,14 +49,9 @@ func (s *State) ensureDeviceID(ctx context.Context) error {
 	return nil
 }
 
-// ensureAuthenticated 复核当前登录或取得新登录，校验端点暂时出错时沿用上次成功的结果
+// ensureAuthenticated 复核当前登录，校验端点暂时出错时沿用上次成功的结果
 func (s *State) ensureAuthenticated(ctx context.Context) error {
-	authenticate := s.ensureDeviceCodeAuthenticated
-	if s.clientInfo.ClientID == httpclient.AndroidAppClient.ClientID {
-		authenticate = s.ensureBrowserAuthenticated
-	}
-
-	err := authenticate(ctx)
+	err := s.validateSavedLogin(ctx)
 	if ctx.Err() != nil || !errors.Is(err, ErrValidateUnavailable) || !s.postponeRevalidation() {
 		return err
 	}
@@ -75,110 +71,71 @@ func (s *State) postponeRevalidation() bool {
 	return true
 }
 
-func (s *State) ensureDeviceCodeAuthenticated(ctx context.Context) error {
-	var validated validateResponse
-	var accessToken string
-
-	for clientMismatchAttempt := 0; clientMismatchAttempt < 2; clientMismatchAttempt++ {
-		for invalidTokenAttempt := 0; invalidTokenAttempt < 2; invalidTokenAttempt++ {
-			accessToken = s.currentAccessToken()
-			if accessToken == "" {
-				var err error
-				accessToken, err = s.restoreAccessToken(ctx)
-				if err != nil {
-					return err
-				}
-			}
-
-			response, statusCode, err := s.validateAccessToken(ctx, accessToken)
-			if err != nil {
-				return err
-			}
-			if statusCode == http.StatusUnauthorized {
-				s.clearAccessState()
-				if err := s.httpClient.CookieJar().ClearDomain(s.clientURL.Hostname()); err != nil {
-					return fmt.Errorf("清理失效认证 Cookie 失败: %w", err)
-				}
-				if err := s.httpClient.CookieJar().Save(); err != nil {
-					return fmt.Errorf("保存认证 Cookie 失败: %w", err)
-				}
-				continue
-			}
-			if statusCode != http.StatusOK {
-				return fmt.Errorf("验证 access token 失败: 状态码 %d", statusCode)
-			}
-
-			validated = response
-			break
-		}
-
-		if validated.ClientID == s.clientInfo.ClientID {
-			break
-		}
-		if validated.ClientID == "" {
-			continue
-		}
-
-		s.clearAccessState()
-		if err := s.httpClient.CookieJar().Clear(); err != nil {
-			return fmt.Errorf("清空认证 Cookie 失败: %w", err)
-		}
-		if err := s.httpClient.CookieJar().Save(); err != nil {
-			return fmt.Errorf("保存认证 Cookie 失败: %w", err)
-		}
-		validated = validateResponse{}
-	}
-
-	if validated.ClientID != s.clientInfo.ClientID {
-		return fmt.Errorf("验证 access token 失败: client_id 不匹配")
-	}
-	if strings.TrimSpace(validated.UserID) == "" {
-		return fmt.Errorf("验证 access token 失败: 缺少 user_id")
-	}
-
-	userID, err := strconv.ParseInt(validated.UserID, 10, 64)
-	if err != nil || userID <= 0 {
-		return fmt.Errorf("验证 access token 失败: user_id 无效")
-	}
-
-	if accessToken == "" {
-		return fmt.Errorf("保存认证 Cookie 失败: access token 为空")
-	}
-	return s.commitLogin(accessToken, userID)
-}
-
-// commitLogin 启用校验通过的登录，新登录保存失败时报错并保留原来的 Cookie；复核当前登录时只记警告
-func (s *State) commitLogin(accessToken string, userID int64) error {
-	if err := s.checkBoundUser(userID); err != nil {
+// Login 校验新登录并保存，成功前不改动原来的登录
+func (s *State) Login(ctx context.Context, accessToken string) error {
+	if err := s.validateMu.Lock(ctx); err != nil {
 		return err
 	}
+	defer s.validateMu.Unlock()
+	validated, status, err := s.validateAccessToken(ctx, accessToken)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("登录没有被 Twitch 接受: HTTP %d", status)
+	}
+	userID, err := validatedUserID(validated, s.clientInfo.ClientID)
+	if err != nil {
+		return err
+	}
+
 	previousToken, previousUserID := s.cookieValue("auth-token"), s.cookieValue("persistent")
 	s.updatePersistentCookies(accessToken, strconv.FormatInt(userID, 10))
 	if err := s.httpClient.CookieJar().Save(); err != nil {
-		if accessToken != s.currentAccessToken() {
-			s.updatePersistentCookies(previousToken, previousUserID)
-			return fmt.Errorf("%w: %w", ErrLoginNotSaved, err)
-		}
-		s.logger.Warn("复核登录后保存 Cookie 失败，继续使用当前登录", "error", err)
+		s.updatePersistentCookies(previousToken, previousUserID)
+		return fmt.Errorf("%w: %w", ErrLoginNotSaved, err)
 	}
 	s.setValidatedLogin(accessToken, userID)
-	if s.onAuthenticated != nil {
-		s.onAuthenticated()
-	}
 	return nil
 }
 
-func (s *State) restoreAccessToken(ctx context.Context) (string, error) {
-	if accessToken := s.cookieValue("auth-token"); accessToken != "" {
-		return accessToken, nil
+func (s *State) validateSavedLogin(ctx context.Context) error {
+	token := s.currentAccessToken()
+	if token == "" {
+		token = s.cookieValue("auth-token")
 	}
-
-	accessToken, err := s.oauthLogin(ctx)
+	if token == "" {
+		return ErrLoginRequired
+	}
+	response, status, err := s.validateAccessToken(ctx, token)
 	if err != nil {
-		return "", err
+		return err
 	}
+	if status == http.StatusUnauthorized {
+		s.clearAccessState()
+		return ErrLoginRequired
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("验证 access token 失败: HTTP %d", status)
+	}
+	userID, err := validatedUserID(response, s.clientInfo.ClientID)
+	if err != nil {
+		s.clearAccessState()
+		return fmt.Errorf("%w；%v", ErrLoginRequired, err)
+	}
+	s.setValidatedLogin(token, userID)
+	return nil
+}
 
-	return accessToken, nil
+func validatedUserID(response validateResponse, clientID string) (int64, error) {
+	if response.ClientID != clientID {
+		return 0, fmt.Errorf("验证 access token 失败: client_id 不匹配")
+	}
+	userID, err := strconv.ParseInt(response.UserID, 10, 64)
+	if err != nil || userID <= 0 {
+		return 0, fmt.Errorf("验证 access token 失败: user_id 无效")
+	}
+	return userID, nil
 }
 
 // CheckReachable 确认能连上校验端点，请求不带凭据，通过不说明登录有效

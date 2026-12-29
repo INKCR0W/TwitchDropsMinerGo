@@ -60,12 +60,8 @@ func waitForAuthentication(ctx context.Context, validate func(context.Context) e
 	}
 }
 
-func initializeAccountProgress(ctx context.Context, layout runtime.Layout, state *portableAuthState, logger *slog.Logger) (accountProgressStores, error) {
-	userID, err := state.BindUser(ctx)
-	if err != nil {
-		return accountProgressStores{}, err
-	}
-	files, err := layout.ProgressFilesForUser(userID)
+func initializeAccountProgress(layout runtime.Layout, state *auth.State, logger *slog.Logger) (accountProgressStores, error) {
+	files, err := layout.ProgressFilesForUser(state.Snapshot().UserID)
 	if err != nil {
 		return accountProgressStores{}, err
 	}

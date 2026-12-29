@@ -97,7 +97,7 @@ func TestRecordKeepsHighestMinutesAndSurvivesReload(t *testing.T) {
 	expires := now.Add(24 * time.Hour)
 
 	for _, minutes := range []int{300, 1006, 12} {
-		if err := store.Record("campaign", "diamond", minutes, expires, now); err != nil {
+		if err := store.Record("campaign", "diamond", minutes, expires); err != nil {
 			t.Fatalf("Record(%d) 返回错误: %v", minutes, err)
 		}
 	}
@@ -121,17 +121,17 @@ func TestRecordWithoutNewMinutesDoesNotRewriteFile(t *testing.T) {
 	store, path := testStore(t)
 	now := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
 	expires := now.Add(time.Hour)
-	if err := store.Record("campaign", "drop", 30, expires, now); err != nil {
+	if err := store.Record("campaign", "drop", 30, expires); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := store.Record("campaign", "drop", 30, expires, now); err != nil {
+	if err := store.Record("campaign", "drop", 30, expires); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Record("other", "drop", 0, expires, now); err != nil {
+	if err := store.Record("other", "drop", 0, expires); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
@@ -146,9 +146,7 @@ func TestRecordRejectsMissingExpiry(t *testing.T) {
 	t.Parallel()
 
 	store, _ := testStore(t)
-	now := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
-
-	if err := store.Record("campaign", "drop", 30, time.Time{}, now); err == nil {
+	if err := store.Record("campaign", "drop", 30, time.Time{}); err == nil {
 		t.Fatal("缺少到期时间时应拒绝写入, 否则记录永远清不掉")
 	}
 	if entries := store.Snapshot(); len(entries) != 0 {
@@ -156,26 +154,25 @@ func TestRecordRejectsMissingExpiry(t *testing.T) {
 	}
 }
 
-func TestPruneExpiredRemovesEndedAndUndatedEntries(t *testing.T) {
+func TestPruneExpiredRemovesOnlyEndedEntries(t *testing.T) {
 	t.Parallel()
 
 	store, path := testStore(t)
 	now := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
 
-	if err := store.Record("alive", "drop", 30, now.Add(time.Hour), now); err != nil {
+	if err := store.Record("alive", "drop", 30, now.Add(time.Hour)); err != nil {
 		t.Fatalf("写入未过期记录失败: %v", err)
 	}
-	if err := store.Record("ended", "drop", 30, now.Add(-time.Minute), now); err != nil {
+	if err := store.Record("ended", "drop", 30, now.Add(-time.Minute)); err != nil {
 		t.Fatalf("写入已过期记录失败: %v", err)
 	}
-	store.data.Entries[entryKey("undated", "drop")] = Entry{CampaignID: "undated", DropID: "drop", MinutesWatched: 30, UpdatedAt: now}
 
 	removed, err := store.PruneExpired(now)
 	if err != nil {
 		t.Fatalf("PruneExpired 返回错误: %v", err)
 	}
-	if removed != 2 {
-		t.Fatalf("应清理已过期与无到期时间的记录: %d", removed)
+	if removed != 1 {
+		t.Fatalf("应只清理已过期的记录: %d", removed)
 	}
 
 	reloaded, err := NewFileStore(path)
@@ -194,7 +191,7 @@ func TestFailedSaveKeepsMinutesAndIsRetried(t *testing.T) {
 	now := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
 	expires := now.Add(time.Hour)
 	for name, retry := range map[string]func(*FileStore) error{
-		"分钟数没有变化的记录": func(store *FileStore) error { return store.Record("campaign", "drop", 90, expires, now) },
+		"分钟数没有变化的记录": func(store *FileStore) error { return store.Record("campaign", "drop", 90, expires) },
 		"没有过期记录的清理": func(store *FileStore) error {
 			_, err := store.PruneExpired(now)
 			return err
@@ -205,11 +202,11 @@ func TestFailedSaveKeepsMinutesAndIsRetried(t *testing.T) {
 			t.Parallel()
 
 			store, path := testStore(t)
-			if err := store.Record("campaign", "drop", 30, expires, now); err != nil {
+			if err := store.Record("campaign", "drop", 30, expires); err != nil {
 				t.Fatal(err)
 			}
 			restore := storagetest.BlockSaves(t, path)
-			if err := store.Record("campaign", "drop", 90, expires, now); err == nil {
+			if err := store.Record("campaign", "drop", 90, expires); err == nil {
 				t.Fatal("写盘失败时 Record 应返回错误")
 			}
 			if entries := store.Snapshot(); len(entries) != 1 || entries[0].MinutesWatched != 90 {
@@ -235,7 +232,7 @@ func TestFailedPruneIsRetried(t *testing.T) {
 
 	store, path := testStore(t)
 	now := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
-	if err := store.Record("ended", "drop", 30, now, now); err != nil {
+	if err := store.Record("ended", "drop", 30, now); err != nil {
 		t.Fatal(err)
 	}
 	restore := storagetest.BlockSaves(t, path)

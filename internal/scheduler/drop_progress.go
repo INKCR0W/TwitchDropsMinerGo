@@ -207,7 +207,7 @@ func (s *Scheduler) recordObservedMinutes(campaignID string, dropID string, minu
 	if s.watchProgress == nil {
 		return
 	}
-	if err := s.watchProgress.Record(campaignID, dropID, minutes, expiresAt, now); err != nil && s.watchSaveWarning.allow(now) {
+	if err := s.watchProgress.Record(campaignID, dropID, minutes, expiresAt); err != nil && s.watchSaveWarning.allow(now) {
 		s.logger.Warn("保存观看进度失败，稍后重试", "campaign_id", campaignID, "drop_id", dropID, "error", err)
 	}
 }

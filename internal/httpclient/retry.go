@@ -29,14 +29,6 @@ func sleepContext(ctx context.Context, delay time.Duration) error {
 	}
 }
 
-func (c *Client) shouldInvalidate(invalidateAfter time.Time) bool {
-	if invalidateAfter.IsZero() {
-		return false
-	}
-
-	return !c.now().UTC().Add(c.requestTimeout).Before(invalidateAfter.UTC())
-}
-
 // send 完成一次尝试：发出请求并读完响应体
 func (c *Client) send(httpRequest *http.Request) (Response, error) {
 	httpResponse, err := c.httpClient.Do(httpRequest)

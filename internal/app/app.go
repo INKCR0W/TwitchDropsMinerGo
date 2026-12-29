@@ -14,15 +14,12 @@ import (
 	"twitchdropsminergo/internal/storage"
 )
 
-const stateSchemaVersion = 2
-
 type StateStore interface {
 	Load() (RuntimeState, error)
 	Save(RuntimeState) error
 }
 
 type RuntimeState struct {
-	SchemaVersion int             `json:"schema_version"`
 	RunCount      int             `json:"run_count"`
 	Running       bool            `json:"running"`
 	Healthy       bool            `json:"healthy"`
@@ -55,8 +52,7 @@ type App struct {
 
 func DefaultRuntimeState() RuntimeState {
 	return RuntimeState{
-		SchemaVersion: stateSchemaVersion,
-		Settings:      config.DefaultSettings().Sanitized(),
+		Settings: config.DefaultSettings().Sanitized(),
 	}
 }
 
@@ -78,10 +74,6 @@ func New(options Options) (*App, error) {
 			}
 			options.Logger.Warn("运行时状态文件损坏，使用默认状态继续", "error", err)
 			loadedState = DefaultRuntimeState()
-		}
-
-		if loadedState.SchemaVersion < stateSchemaVersion {
-			loadedState.SchemaVersion = stateSchemaVersion
 		}
 		state = loadedState
 	}
@@ -135,7 +127,6 @@ func (a *App) Run(ctx context.Context) error {
 func (a *App) markStarted() error {
 	a.mu.Lock()
 	stamp := a.now().UTC()
-	a.state.SchemaVersion = stateSchemaVersion
 	a.state.RunCount++
 	a.state.Running = true
 	a.state.Healthy = true
@@ -189,7 +180,6 @@ func (a *App) UpdateObservation(observation Observation) error {
 
 	a.mu.Lock()
 	next := a.state.clone()
-	next.SchemaVersion = stateSchemaVersion
 	next.Healthy = normalized.Healthy
 	next.LastError = strings.TrimSpace(normalized.LastError)
 	next.HeartbeatAt = normalized.Heartbeat
@@ -218,7 +208,6 @@ func (a *App) RecordFailure(err error) error {
 	}
 
 	a.mu.Lock()
-	a.state.SchemaVersion = stateSchemaVersion
 	a.state.Running = false
 	a.state.Healthy = false
 	a.state.LastError = strings.TrimSpace(err.Error())

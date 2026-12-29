@@ -28,6 +28,7 @@ func TestCallbackRequiresTrustedOriginAndState(t *testing.T) {
 		{"https://www.twitch.tv/#access_token=secret&token_type=bearer&state=wrong", true, ""},
 		{"https://www.twitch.tv/#error=access_denied&state=valid", true, ""},
 		{"https://www.twitch.tv/#access_token=secret&state=valid", true, ""},
+		{"https://www.twitch.tv/#access_token=secret%01&token_type=bearer&state=valid", true, ""},
 		{"https://www.twitch.tv/?error=access_denied&state=valid", true, ""},
 		{"https://www.twitch.tv/?error=access_denied&state=wrong", true, ""},
 		{"https://www.twitch.tv/?error=access_denied&state=valid&error_description=secret", true, ""},
