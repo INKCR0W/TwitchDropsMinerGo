@@ -216,7 +216,7 @@ func (s *State) Snapshot() Snapshot {
 	}
 }
 
-// Invalidate 让下一次 Validate 重新校验当前登录，登录信息和绑定的账号保持不变，校验正在进行时以那次的结果为准
+// Invalidate 让下一次 Validate 重新校验当前登录且不沿用上次的结果，登录信息和绑定的账号保持不变，校验正在进行时以那次的结果为准
 func (s *State) Invalidate() {
 	if s == nil {
 		return
@@ -225,6 +225,19 @@ func (s *State) Invalidate() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.revalidateAt = time.Time{}
+}
+
+// RequestRevalidation 让下一次 Validate 复核当前登录，校验端点暂时出错时仍可沿用上次的结果
+func (s *State) RequestRevalidation() {
+	if s == nil {
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.revalidateAt.IsZero() {
+		s.revalidateAt = s.now()
+	}
 }
 
 func (s *State) Clear() {

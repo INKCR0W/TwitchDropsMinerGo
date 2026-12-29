@@ -55,7 +55,7 @@ func (s *shard) resolvePending(nonce string, responseErr string) error {
 			}
 			// 换用新登录后，旧 token 的错误可能才到
 			if pending.accessToken == s.manager.accessToken() {
-				s.manager.auth.Invalidate()
+				s.manager.auth.RequestRevalidation()
 			}
 			return fmt.Errorf("PubSub %s %w: %s", action, errAuthRejected, responseErr)
 		}

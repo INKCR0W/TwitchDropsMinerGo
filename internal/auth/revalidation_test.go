@@ -187,6 +187,11 @@ func TestLoginIsNotReusedAfterRejectionOrUnexpectedReply(t *testing.T) {
 			f.state.Invalidate()
 			f.reply.Store(unavailable)
 		},
+		"被拒绝后又请求复核": func(_ *testing.T, f *revalidationFixture) {
+			f.state.Invalidate()
+			f.state.RequestRevalidation()
+			f.reply.Store(unavailable)
+		},
 		"沿用期间被拒绝": func(t *testing.T, f *revalidationFixture) {
 			f.reply.Store(unavailable)
 			f.mustRevalidate(t)
@@ -224,6 +229,22 @@ func TestLoginIsNotReusedAfterRejectionOrUnexpectedReply(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRequestedRevalidationReusesLoginOnlyWhileUnavailable(t *testing.T) {
+	f := newRevalidationFixture(t, httpclient.AndroidAppClient.ClientID)
+	f.mustValidate(t)
+
+	f.reply.Store(respondWith(http.StatusServiceUnavailable))
+	f.state.RequestRevalidation()
+	f.mustRevalidate(t)
+	f.mustValidateWithoutRequest(t)
+
+	f.reply.Store(respondWith(http.StatusUnauthorized))
+	f.state.RequestRevalidation()
+	if err := f.state.Validate(t.Context()); !errors.Is(err, ErrLoginRequired) {
+		t.Fatalf("确认失效后应要求登录，实际为 %v", err)
 	}
 }
 

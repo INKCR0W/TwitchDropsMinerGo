@@ -33,7 +33,7 @@ var (
 type Authenticator interface {
 	Validate(context.Context) error
 	Snapshot() auth.Snapshot
-	Invalidate()
+	RequestRevalidation()
 }
 
 type HeadersProvider func(context.Context) (http.Header, error)

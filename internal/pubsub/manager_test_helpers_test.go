@@ -40,7 +40,7 @@ func (s *stubAuthState) Snapshot() auth.Snapshot {
 	return s.snapshot
 }
 
-func (s *stubAuthState) Invalidate() {}
+func (s *stubAuthState) RequestRevalidation() {}
 
 type fakeDialer struct {
 	mu          sync.Mutex
