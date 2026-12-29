@@ -120,7 +120,6 @@ func buildRuntimeObservation(settings config.Settings, authSnapshot auth.Snapsho
 			State:                  string(schedulerSnapshot.State),
 			WantedGames:            convertGames(schedulerSnapshot.WantedGames),
 			WatchingChannelID:      schedulerSnapshot.WatchingChannelID,
-			SelectedChannelID:      schedulerSnapshot.SelectedChannelID,
 			LastProgressAt:         schedulerSnapshot.LastProgressAt,
 			LastError:              schedulerSnapshot.LastError,
 			ErrorSince:             schedulerSnapshot.ErrorSince,

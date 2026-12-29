@@ -192,7 +192,8 @@ func TestOfflineChannelWaitsForNextEvent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		tracker, live := newLiveChannelTracker(t)
 		live.changeGame(t, tracker, "Old")
-		startSlowQuery(t, tracker)
+		go syncLiveChannel(t, tracker)
+		synctest.Wait()
 		goOffline(t, tracker)
 		time.Sleep(singleQueryDuration)
 		synctest.Wait()

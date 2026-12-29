@@ -174,7 +174,7 @@ func TestSettingsSanitizedRemovesProxyCredentials(t *testing.T) {
 	}
 }
 
-func TestFileStoreLoadsAndSavesSettings(t *testing.T) {
+func TestFileStoreLoadsSettings(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "settings.json")
@@ -183,8 +183,8 @@ func TestFileStoreLoadsAndSavesSettings(t *testing.T) {
 	settings := DefaultSettings()
 	settings.Priority = []string{"Game A"}
 
-	if err := store.Save(settings); err != nil {
-		t.Fatalf("Save 返回错误: %v", err)
+	if _, err := EnsureFile(path, settings); err != nil {
+		t.Fatalf("EnsureFile 返回错误: %v", err)
 	}
 
 	loaded, err := store.Load()
@@ -206,8 +206,8 @@ func TestSettingsRejectsUnsupportedProxy(t *testing.T) {
 				t.Error("Validate accepted unsupported proxy")
 			}
 			path := filepath.Join(t.TempDir(), "settings.json")
-			if err := Save(path, settings); err == nil {
-				t.Error("Save accepted unsupported proxy")
+			if _, err := EnsureFile(path, settings); err == nil {
+				t.Error("EnsureFile accepted unsupported proxy")
 			}
 			if err := storage.SaveJSONFile(path, settings); err != nil {
 				t.Fatal(err)

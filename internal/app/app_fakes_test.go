@@ -39,7 +39,6 @@ func (m *memoryStateStore) Save(state RuntimeState) error {
 type memorySettingsStore struct {
 	settings config.Settings
 	loadErr  error
-	saveErr  error
 }
 
 func (m *memorySettingsStore) Load() (config.Settings, error) {
@@ -50,14 +49,6 @@ func (m *memorySettingsStore) Load() (config.Settings, error) {
 		m.settings = config.DefaultSettings()
 	}
 	return m.settings.Clone(), nil
-}
-
-func (m *memorySettingsStore) Save(settings config.Settings) error {
-	if m.saveErr != nil {
-		return m.saveErr
-	}
-	m.settings = settings.Clone()
-	return nil
 }
 
 type concurrencyCheckingStateStore struct {

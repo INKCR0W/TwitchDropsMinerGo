@@ -130,7 +130,6 @@ type StatusSnapshot struct {
 	State                  State
 	WantedGames            []domain.Game
 	WatchingChannelID      int64
-	SelectedChannelID      int64
 	LastProgressAt         time.Time
 	WatchingSince          time.Time
 	LastError              string
@@ -175,7 +174,6 @@ type Scheduler struct {
 	snapshot                 inventory.Snapshot
 	inventoryInitialized     bool
 	wantedGames              []domain.Game
-	selectedChannelID        int64
 	watchingChannelID        int64
 	lastProgressAt           time.Time // 最近一次真实进展，换台和停看都不清
 	watchingSince            time.Time // 从有频道可看算起，换台和换台前短暂的停看不影响，没有频道可看时清零

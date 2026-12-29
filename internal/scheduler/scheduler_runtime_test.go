@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"twitchdropsminergo/internal/auth"
-	"twitchdropsminergo/internal/config"
 	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/gql"
 	"twitchdropsminergo/internal/inventory"
@@ -140,7 +139,6 @@ func TestStatusSnapshotIncludesSchedulerAndPubSubState(t *testing.T) {
 	scheduler := newTestScheduler(t, testSchedulerOptions{})
 	scheduler.state = StateChannelSwitch
 	scheduler.wantedGames = []domain.Game{game}
-	scheduler.selectedChannelID = 10
 	scheduler.watchingChannelID = 20
 	scheduler.userTopicUserID = 42
 	scheduler.lastProgressAt = testTime()
@@ -176,30 +174,6 @@ func TestStatusSnapshotIncludesSchedulerAndPubSubState(t *testing.T) {
 	}
 	if !status.ErrorSince.Equal(time.Date(2026, 7, 14, 11, 0, 0, 0, time.UTC)) {
 		t.Fatalf("ErrorSince 不匹配: %v", status.ErrorSince)
-	}
-}
-
-func TestUpdateSettingsAppliesSettingsAndRequestsReload(t *testing.T) {
-	t.Parallel()
-
-	scheduler := newTestScheduler(t, testSchedulerOptions{
-		settings: config.Settings{
-			Priority: []string{"A"},
-		},
-	})
-
-	updated := config.DefaultSettings()
-	updated.Priority = []string{"B"}
-
-	if err := scheduler.UpdateSettings(updated); err != nil {
-		t.Fatalf("UpdateSettings 返回错误: %v", err)
-	}
-
-	if requested := requestedStep(scheduler); requested != StateInventoryFetch {
-		t.Fatalf("UpdateSettings 应触发 inventory reload: %s", requested)
-	}
-	if applied := scheduler.settingsCopy(); applied.Priority[0] != "B" {
-		t.Fatalf("新配置未生效: %#v", applied)
 	}
 }
 

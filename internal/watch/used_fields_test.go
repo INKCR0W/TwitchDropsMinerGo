@@ -42,6 +42,26 @@ func newPartialErrorTracker(t *testing.T, operation, message, path string) *Trac
 	return tracker
 }
 
+var channelQueries = map[string]func(*testing.T, *Tracker) error{
+	"批量": func(t *testing.T, tracker *Tracker) error { return tracker.SyncChannels(t.Context(), 1) },
+	"单个": queryChannel,
+}
+
+// queryChannel 像复核那样单独查一次频道 1 并写入结果。复核失败后要等很久才重试，连着假服务器时不能用虚拟时钟
+func queryChannel(t *testing.T, tracker *Tracker) error {
+	t.Helper()
+	spec, err := tracker.lookupChannel(1)
+	if err != nil {
+		return err
+	}
+	fetched, err := tracker.fetchChannel(t.Context(), spec)
+	if err != nil {
+		return err
+	}
+	tracker.update(spec.ID, func(tracked *trackedChannel) { tracked.apply(spec.StartedAt, fetched) })
+	return nil
+}
+
 func TestStreamInfoDependsOnlyOnUsedFields(t *testing.T) {
 	t.Parallel()
 	for path, updated := range map[string]bool{
@@ -57,12 +77,9 @@ func TestStreamInfoDependsOnlyOnUsedFields(t *testing.T) {
 		for _, message := range partialErrorMessages {
 			t.Run(path+"/"+message, func(t *testing.T) {
 				t.Parallel()
-				for name, sync := range map[string]func(*Tracker) error{
-					"批量": func(tracker *Tracker) error { return tracker.SyncChannels(t.Context(), 1) },
-					"单个": func(tracker *Tracker) error { _, err := tracker.SyncChannel(t.Context(), 1); return err },
-				} {
+				for name, query := range channelQueries {
 					tracker := newPartialErrorTracker(t, "VideoPlayerStreamInfoOverlayChannel", message, path)
-					err := sync(tracker)
+					err := query(t, tracker)
 					channel, _ := tracker.Channel(1)
 					if channel.Stream == nil || (channel.Stream.BroadcastID == 20) != updated || (err == nil) != updated {
 						t.Fatalf("%s查询的结果不匹配: updated=%t stream=%+v err=%v", name, updated, channel.Stream, err)
@@ -79,10 +96,7 @@ func TestOfflineChannelDoesNotNeedGame(t *testing.T) {
 	for _, path := range []string{"user.broadcastSettings", "user.broadcastSettings.game", "user.broadcastSettings.game.id"} {
 		t.Run(path, func(t *testing.T) {
 			t.Parallel()
-			for name, sync := range map[string]func(*Tracker) error{
-				"批量": func(tracker *Tracker) error { return tracker.SyncChannels(t.Context(), 1) },
-				"单个": func(tracker *Tracker) error { _, err := tracker.SyncChannel(t.Context(), 1); return err },
-			} {
+			for name, query := range channelQueries {
 				tracker := newTestTracker(t, testTrackerOptions{gqlClient: gqltest.NewClient(t, func(gql.Operation) gql.Response {
 					return gql.Response{
 						Data: map[string]any{
@@ -94,7 +108,7 @@ func TestOfflineChannelDoesNotNeedGame(t *testing.T) {
 				})})
 				addChannel(tracker, domain.Channel{ID: 1, Login: "one", Stream: &domain.Stream{BroadcastID: 10, Game: &domain.Game{ID: 7}}})
 
-				err := sync(tracker)
+				err := query(t, tracker)
 				if channel, _ := tracker.Channel(1); channel.Stream != nil || err != nil {
 					t.Fatalf("%s查询应得到已下播: stream=%+v err=%v", name, channel.Stream, err)
 				}
@@ -115,12 +129,9 @@ func TestOfferedCampaignsDependOnlyOnUsedFields(t *testing.T) {
 		for _, message := range partialErrorMessages {
 			t.Run(path+"/"+message, func(t *testing.T) {
 				t.Parallel()
-				for name, sync := range map[string]func(*Tracker) error{
-					"批量": func(tracker *Tracker) error { return tracker.SyncChannels(t.Context(), 1) },
-					"单个": func(tracker *Tracker) error { _, err := tracker.SyncChannel(t.Context(), 1); return err },
-				} {
+				for name, query := range channelQueries {
 					tracker := newPartialErrorTracker(t, "DropsHighlightService_AvailableDrops", message, path)
-					if err := sync(tracker); err != nil {
+					if err := query(t, tracker); err != nil {
 						t.Fatalf("%s查询不应失败: %v", name, err)
 					}
 					var want []string

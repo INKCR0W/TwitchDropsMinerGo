@@ -31,11 +31,11 @@ func TestHandleChannelsCleanupRemovesChannelsPlayingOtherGames(t *testing.T) {
 	}
 
 	scheduler.wantedGames = nil
-	scheduler.watchingChannelID, scheduler.selectedChannelID = 4, 3
+	scheduler.watchingChannelID = 4
 	if next := scheduler.handleChannelsCleanup(); next != StateIdle {
 		t.Fatalf("没有目标游戏时应进入 IDLE: %s", next)
 	}
-	if status := scheduler.StatusSnapshot(); len(status.Channels) != 0 || status.WatchingChannelID != 0 || status.SelectedChannelID != 0 {
+	if status := scheduler.StatusSnapshot(); len(status.Channels) != 0 || status.WatchingChannelID != 0 {
 		t.Fatalf("没有目标游戏时应移除全部频道: %+v", status)
 	}
 }

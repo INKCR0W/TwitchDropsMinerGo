@@ -129,7 +129,6 @@ func (s *Scheduler) StatusSnapshot() StatusSnapshot {
 		State:                  s.state,
 		WantedGames:            append([]domain.Game(nil), s.wantedGames...),
 		WatchingChannelID:      s.watchingChannelID,
-		SelectedChannelID:      s.selectedChannelID,
 		LastProgressAt:         s.lastProgressAt,
 		WatchingSince:          s.watchingSince,
 		ClaimFailure:           s.earliestClaimFailureLocked(s.nowUTC()),
@@ -159,44 +158,6 @@ func (s *Scheduler) Reload() {
 		return
 	}
 	s.requestStep(StateInventoryFetch)
-}
-
-func (s *Scheduler) UpdateSettings(settings config.Settings) error {
-	if s == nil {
-		return fmt.Errorf("scheduler 未初始化")
-	}
-	if err := settings.Validate(); err != nil {
-		return err
-	}
-
-	cloned := settings.Clone()
-	s.mu.Lock()
-	s.settings = cloned
-	s.mu.Unlock()
-
-	s.Reload()
-	return nil
-}
-
-func (s *Scheduler) SelectChannel(channelID int64) {
-	if s == nil {
-		return
-	}
-
-	s.mu.Lock()
-	s.selectedChannelID = channelID
-	s.mu.Unlock()
-	s.requestStep(StateChannelSwitch)
-}
-
-func (s *Scheduler) ClearSelectedChannel() {
-	if s == nil {
-		return
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.selectedChannelID = 0
 }
 
 func (s *Scheduler) WantedGames() []domain.Game {

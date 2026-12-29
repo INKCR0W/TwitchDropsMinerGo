@@ -194,7 +194,8 @@ func TestNewLoadsSettingsFromStore(t *testing.T) {
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Settings: &memorySettingsStore{
 			settings: config.Settings{
-				Proxy: "http://proxy.example.com:8080",
+				Proxy:    "http://user:pass@proxy.example.com:8080",
+				Priority: []string{"A"},
 			},
 		},
 	})
@@ -202,7 +203,15 @@ func TestNewLoadsSettingsFromStore(t *testing.T) {
 		t.Fatalf("New 返回错误: %v", err)
 	}
 
-	if got := application.Settings().Proxy; got != "http://proxy.example.com:8080" {
-		t.Fatalf("Settings 未装载外部配置: %q", got)
+	settings := application.Settings()
+	if settings.Proxy != "http://user:pass@proxy.example.com:8080" {
+		t.Fatalf("Settings 未装载外部配置: %q", settings.Proxy)
+	}
+	settings.Priority[0] = "B"
+	if got := application.Settings().Priority[0]; got != "A" {
+		t.Fatalf("App 持有的 Priority 不应受外部切片影响: %q", got)
+	}
+	if got := application.RuntimeState().Settings.Proxy; got != "http://proxy.example.com:8080" {
+		t.Fatalf("状态快照中的代理应脱敏，实际为 %q", got)
 	}
 }

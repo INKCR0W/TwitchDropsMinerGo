@@ -201,7 +201,7 @@ func TestSlowHeartbeatDoesNotCountForNewChannel(t *testing.T) {
 		for slow.Load() {
 			advanceClock(time.Second)
 		}
-		scheduler.SelectChannel(2)
+		scheduler.watch(2)
 		advanceClock(slowRequest)
 		assertWatching(t, scheduler, 2)
 		advanceClock(DefaultProgressDelay)

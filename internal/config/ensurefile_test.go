@@ -55,8 +55,8 @@ func TestEnsureFileNoRewriteWhenCanonical(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "settings.json")
-	if err := Save(path, DefaultSettings()); err != nil {
-		t.Fatalf("Save 返回错误: %v", err)
+	if _, err := EnsureFile(path, DefaultSettings()); err != nil {
+		t.Fatalf("首次 EnsureFile 返回错误: %v", err)
 	}
 
 	outcome, err := EnsureFile(path, DefaultSettings())

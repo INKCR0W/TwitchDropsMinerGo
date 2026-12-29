@@ -7,7 +7,7 @@ import (
 	"twitchdropsminergo/internal/domain"
 )
 
-func TestHandleChannelSwitchHonorsSelectionAndPriority(t *testing.T) {
+func TestHandleChannelSwitchHonorsPriority(t *testing.T) {
 	t.Parallel()
 
 	now := testTime()
@@ -41,29 +41,13 @@ func TestHandleChannelSwitchHonorsSelectionAndPriority(t *testing.T) {
 		},
 	)
 
-	scheduler.SelectChannel(10)
-	if selected := scheduler.StatusSnapshot().SelectedChannelID; selected != 10 {
-		t.Fatalf("selected channel 未写入: %d", selected)
-	}
+	scheduler.watch(10)
 	if !canWatch(scheduler, trackedChannel(scheduler, 10)) {
-		t.Fatalf("手选频道应可观看: %#v", trackedChannel(scheduler, 10))
+		t.Fatalf("正在看的频道应仍可观看: %#v", trackedChannel(scheduler, 10))
 	}
-	scheduler.handleChannelSwitch()
-	if got := scheduler.WatchingChannelID(); got != 10 {
-		t.Fatalf("手选频道应优先被切入: %d", got)
-	}
-
-	scheduler.ClearSelectedChannel()
 	scheduler.handleChannelSwitch()
 	if got := scheduler.WatchingChannelID(); got != 20 {
 		t.Fatalf("高优先级游戏频道应接管观看: %d", got)
-	}
-
-	trackChannels(scheduler, domain.Channel{ID: 30, Login: "offline"})
-	scheduler.SelectChannel(30)
-	scheduler.handleChannelSwitch()
-	if got := scheduler.WatchingChannelID(); got != 20 {
-		t.Fatalf("手选频道没有开播时应继续观看原频道: %d", got)
 	}
 }
 

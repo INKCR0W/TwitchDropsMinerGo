@@ -38,7 +38,6 @@ type LoggingSettings struct {
 
 type Store interface {
 	Load() (Settings, error)
-	Save(Settings) error
 }
 
 type FileStore struct {
@@ -110,10 +109,6 @@ func (f *FileStore) Load() (Settings, error) {
 	return Load(f.path)
 }
 
-func (f *FileStore) Save(settings Settings) error {
-	return Save(f.path, settings)
-}
-
 func Load(path string) (Settings, error) {
 	settings, err := storage.LoadUserFile(path, DefaultSettings())
 	if err != nil {
@@ -128,13 +123,6 @@ func Load(path string) (Settings, error) {
 	}
 
 	return settings, nil
-}
-
-func Save(path string, settings Settings) error {
-	if err := settings.Validate(); err != nil {
-		return err
-	}
-	return writeSettings(path, settings)
 }
 
 func writeSettings(path string, settings Settings) error {

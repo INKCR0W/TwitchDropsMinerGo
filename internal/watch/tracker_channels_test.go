@@ -18,12 +18,12 @@ func TestStaleSyncResultDoesNotOverwriteReaddedChannel(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		tracker, _ := newLiveChannelTracker(t)
-		startSlowQuery(t, tracker)
+		go syncLiveChannel(t, tracker)
 		time.Sleep(time.Second)
 		tracker.RemoveChannel(1)
 		tracker.SetACLChannels([]domain.Channel{{ID: 1, Login: "new-streamer", DisplayName: "NewStreamer"}})
 
-		time.Sleep(singleQueryDuration)
+		time.Sleep(batchSyncDuration)
 		synctest.Wait()
 		if channel, _ := tracker.Channel(1); channel.Online() || channel.DisplayName != "NewStreamer" {
 			t.Fatalf("加入之前开始的查询不应生效: %+v", channel)
@@ -35,8 +35,8 @@ func TestTrackerNotifiesChannelChangeHandler(t *testing.T) {
 	t.Parallel()
 
 	fakeGQL := &fakeGQLClient{
-		doFunc: func(ctx context.Context, operation gql.Operation) (gql.Response, error) {
-			return gql.Response{
+		doBatchFunc: func(context.Context, []gql.Operation) ([]gql.Response, error) {
+			return []gql.Response{{
 				Data: map[string]any{
 					"user": map[string]any{
 						"id":          "90",
@@ -54,7 +54,7 @@ func TestTrackerNotifiesChannelChangeHandler(t *testing.T) {
 						},
 					},
 				},
-			}, nil
+			}}, nil
 		},
 	}
 
@@ -72,8 +72,8 @@ func TestTrackerNotifiesChannelChangeHandler(t *testing.T) {
 		}{before: before, after: after}
 	})
 
-	if _, err := tracker.SyncChannel(context.Background(), 90); err != nil {
-		t.Fatalf("SyncChannel 返回错误: %v", err)
+	if err := tracker.SyncChannels(context.Background(), 90); err != nil {
+		t.Fatalf("SyncChannels 返回错误: %v", err)
 	}
 
 	first := <-changes

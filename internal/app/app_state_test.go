@@ -10,45 +10,6 @@ import (
 	"twitchdropsminergo/internal/config"
 )
 
-func TestUpdateSettingsPersistsAndClonesValues(t *testing.T) {
-	t.Parallel()
-
-	stateStore := &memoryStateStore{}
-	store := &memorySettingsStore{}
-	application, err := New(Options{
-		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
-		StateStore: stateStore,
-		Settings:   store,
-		Now: func() time.Time {
-			return time.Date(2026, 4, 11, 10, 0, 0, 0, time.UTC)
-		},
-	})
-	if err != nil {
-		t.Fatalf("New 返回错误: %v", err)
-	}
-
-	settings := config.DefaultSettings()
-	settings.Priority = []string{"A"}
-	settings.Proxy = "http://user:pass@proxy.example.com:8080"
-
-	if err := application.UpdateSettings(settings); err != nil {
-		t.Fatalf("UpdateSettings 返回错误: %v", err)
-	}
-
-	settings.Priority[0] = "B"
-
-	current := application.Settings()
-	if current.Priority[0] != "A" {
-		t.Fatalf("App 持有的 Priority 不应受外部切片影响: %#v", current.Priority)
-	}
-	if store.settings.Priority[0] != "A" {
-		t.Fatalf("Store 持有的 Priority 不应受外部切片影响: %#v", store.settings.Priority)
-	}
-	if stateStore.state.Settings.Proxy != "http://proxy.example.com:8080" {
-		t.Fatalf("状态快照中的代理应脱敏，实际为 %q", stateStore.state.Settings.Proxy)
-	}
-}
-
 func TestUpdateObservationPersistsAndClonesSnapshot(t *testing.T) {
 	t.Parallel()
 

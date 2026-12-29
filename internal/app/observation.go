@@ -25,7 +25,6 @@ type ScheduleStatus struct {
 	State                  string          `json:"state,omitempty"`
 	WantedGames            []GameStatus    `json:"wanted_games,omitempty"`
 	WatchingChannelID      int64           `json:"watching_channel_id,omitempty"`
-	SelectedChannelID      int64           `json:"selected_channel_id,omitempty"`
 	LastProgressAt         time.Time       `json:"last_progress_at,omitzero"`
 	LastError              string          `json:"last_error,omitempty"`
 	ErrorSince             time.Time       `json:"error_since,omitzero"`

@@ -88,7 +88,7 @@ func TestStreamInfoErrorKeepsChannelState(t *testing.T) {
 			t.Parallel()
 			tracker := newFailingStreamTracker(t, failure)
 
-			if _, err := tracker.SyncChannel(t.Context(), 1); err == nil {
+			if err := queryChannel(t, tracker); err == nil {
 				t.Fatal("查询出错应返回错误")
 			}
 			assertUnchanged(t, tracker)
@@ -169,7 +169,7 @@ func serviceErrorOnUser() gql.Response {
 	}
 }
 
-func TestSyncChannelWarnsWhenOfferedCampaignsAreMissing(t *testing.T) {
+func TestSingleQueryWarnsWhenOfferedCampaignsAreMissing(t *testing.T) {
 	t.Parallel()
 
 	tracker := newTestTracker(t, testTrackerOptions{gqlClient: gqltest.NewClient(t, func(operation gql.Operation) gql.Response {
@@ -185,8 +185,8 @@ func TestSyncChannelWarnsWhenOfferedCampaignsAreMissing(t *testing.T) {
 	tracker.logger = slog.New(slog.NewTextHandler(&logs, nil))
 	addChannel(tracker, domain.Channel{ID: 1, Login: "one"})
 
-	if online, err := tracker.SyncChannel(t.Context(), 1); err != nil || !online {
-		t.Fatalf("查不到可推进的活动时应保留在线状态: online=%t err=%v", online, err)
+	if err := queryChannel(t, tracker); err != nil {
+		t.Fatalf("查不到可推进的活动不应算查询失败: %v", err)
 	}
 	if channel, _ := tracker.Channel(1); channel.Stream == nil || channel.Stream.OfferedCampaignIDs != nil {
 		t.Fatalf("可推进的活动应为未知: %+v", channel.Stream)

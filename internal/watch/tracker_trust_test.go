@@ -1,8 +1,6 @@
 package watch
 
 import (
-	"context"
-	"errors"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -98,25 +96,30 @@ func TestQueriesApplyInStartOrder(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		tracker, live := newLiveChannelTracker(t)
-		startSlowQuery(t, tracker)
+		live.changeGame(t, tracker, "Old")
+		time.Sleep(DefaultOnlineDelay)
+		synctest.Wait()
+		// 复核在途时又有事件，之后的查询不会让它停下
+		updateSettings(t, tracker)
+		settledAt := time.Now().Add(DefaultOnlineDelay)
 		time.Sleep(time.Second)
 		live.game.Store("New")
 		listedAt := time.Now()
 		time.Sleep(time.Second)
 		syncLiveChannel(t, tracker)
-		assertTrackedGame(t, tracker, "New", false)
+		assertTrackedGame(t, tracker, "New", true)
 
 		listLiveChannel(tracker, "Listed", listedAt)
-		assertTrackedGame(t, tracker, "New", false)
+		assertTrackedGame(t, tracker, "New", true)
 		time.Sleep(singleQueryDuration)
-		assertTrackedGame(t, tracker, "New", false)
+		assertTrackedGame(t, tracker, "New", true)
 
+		time.Sleep(time.Until(settledAt) - time.Second)
 		go syncLiveChannel(t, tracker)
-		time.Sleep(time.Second)
+		synctest.Wait()
 		live.game.Store("Newer")
-		startSlowQuery(t, tracker)
 		time.Sleep(batchSyncDuration)
-		assertTrackedGame(t, tracker, "New", false)
+		assertTrackedGame(t, tracker, "New", true)
 		time.Sleep(singleQueryDuration)
 		assertTrackedGame(t, tracker, "Newer", false)
 	})
@@ -126,11 +129,10 @@ func TestCanceledQueryKeepsCurrentState(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		tracker, live := newLiveChannelTracker(t)
-		live.game.Store("New")
-		ctx, cancel := context.WithTimeout(t.Context(), singleStepDuration+batchQueryDuration)
-		defer cancel()
-		if _, err := tracker.SyncChannel(ctx, 1); !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("查到一半被取消时应返回取消原因，实际为 %v", err)
+		live.changeGame(t, tracker, "New")
+		time.Sleep(DefaultOnlineDelay + singleStepDuration + batchQueryDuration)
+		if err := tracker.Close(t.Context()); err != nil {
+			t.Fatalf("Close 返回错误: %v", err)
 		}
 		assertTrackedGame(t, tracker, "Old", false)
 	})

@@ -3,7 +3,6 @@ package scheduler
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/gql"
@@ -121,12 +120,6 @@ func parseDirectory(result gql.BatchResult, dropsEnabled bool) (channels []domai
 }
 
 func (s *Scheduler) removeChannels(channelIDs []int64) {
-	s.mu.Lock()
-	if slices.Contains(channelIDs, s.selectedChannelID) {
-		s.selectedChannelID = 0
-	}
-	s.mu.Unlock()
-
 	topics := make([]string, 0, len(channelIDs)*2)
 	for _, channelID := range channelIDs {
 		s.stopWatching(channelID)

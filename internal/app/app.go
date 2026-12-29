@@ -46,7 +46,6 @@ type Options struct {
 type App struct {
 	logger     *slog.Logger
 	stateStore StateStore
-	settings   config.Store
 	mu         sync.RWMutex
 	saveMu     sync.Mutex
 	state      RuntimeState
@@ -100,7 +99,6 @@ func New(options Options) (*App, error) {
 	return &App{
 		logger:     options.Logger,
 		stateStore: options.StateStore,
-		settings:   options.Settings,
 		state:      state,
 		current:    settings,
 		now:        options.Now,
@@ -179,40 +177,6 @@ func (a *App) Settings() config.Settings {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	return a.current.Clone()
-}
-
-func (a *App) UpdateSettings(settings config.Settings) error {
-	if a == nil {
-		return fmt.Errorf("应用未初始化")
-	}
-	if err := settings.Validate(); err != nil {
-		return err
-	}
-
-	cloned := settings.Clone()
-	if a.settings != nil {
-		if err := a.settings.Save(cloned); err != nil {
-			return fmt.Errorf("保存运行配置失败: %w", err)
-		}
-	}
-
-	var shouldSave bool
-	a.mu.Lock()
-	a.current = cloned
-	next := a.state.clone()
-	next.SchemaVersion = stateSchemaVersion
-	next.Settings = cloned.Sanitized()
-	if !runtimeStateEqual(a.state, next) {
-		next.UpdatedAt = a.now().UTC()
-		shouldSave = true
-	}
-	a.state = next
-	a.mu.Unlock()
-
-	if !shouldSave {
-		return nil
-	}
-	return a.saveState("保存运行时配置快照失败")
 }
 
 func (a *App) UpdateObservation(observation Observation) error {

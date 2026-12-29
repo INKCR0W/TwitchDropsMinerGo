@@ -24,17 +24,6 @@ func (t *Tracker) collectChannels(channelIDs []int64) ([]channelSpec, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	if len(channelIDs) == 0 {
-		specs := make([]channelSpec, 0, len(t.channels))
-		for _, tracked := range t.channels {
-			if tracked == nil || tracked.channel == nil {
-				continue
-			}
-			specs = append(specs, tracked.startQuery())
-		}
-		return specs, nil
-	}
-
 	specs := make([]channelSpec, 0, len(channelIDs))
 	for _, channelID := range channelIDs {
 		tracked, ok := t.channels[channelID]
@@ -47,10 +36,6 @@ func (t *Tracker) collectChannels(channelIDs []int64) ([]channelSpec, error) {
 }
 
 func (t *Tracker) fetchChannel(ctx context.Context, spec channelSpec) (fetchedChannel, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
 	operation, err := gql.MustLookup(gql.OperationGetStreamInfo).WithVariables(map[string]any{
 		"channel": spec.Login,
 	})

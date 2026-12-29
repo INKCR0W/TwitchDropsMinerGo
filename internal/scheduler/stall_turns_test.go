@@ -219,33 +219,6 @@ func TestRecoveredChannelGetsItsTurnPastFailingRetry(t *testing.T) {
 	})
 }
 
-// 时限改为 0 后不再轮流再试，停滞过的频道也按游戏顺序选
-func TestZeroStallMinutesIgnoresPastStalls(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		backend := newTurnsBackend(1)
-		backend.uncounted[100] = always
-		scheduler := backend.start(t)
-
-		// 频道 1 刚再试失败，按轮流该试频道 100
-		advanceClock(8 * time.Hour)
-		waitUntilWatching(t, scheduler, backend, 1)
-		waitUntilWatching(t, scheduler, backend, 200)
-		backend.mu.Lock()
-		backend.uncounted[1] = outage{}
-		backend.mu.Unlock()
-		// 公开入口会把 0 改成默认时限
-		scheduler.mu.Lock()
-		scheduler.settings.WatchStallMinutes = 0
-		scheduler.mu.Unlock()
-		scheduler.Reload()
-
-		backend.assertProgressWithin(t, "campaign-apex", 3*time.Minute)
-		advanceClock(3 * time.Hour)
-		assertWatching(t, scheduler, 1)
-	})
-}
-
 // 停滞过的频道播放失败时不能给奖励活动计时
 func TestFailedPlaybackAfterStallDoesNotCountForReward(t *testing.T) {
 	t.Parallel()

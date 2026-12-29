@@ -9,25 +9,6 @@ import (
 	"twitchdropsminergo/internal/gql"
 )
 
-func (t *Tracker) SyncChannel(ctx context.Context, channelID int64) (bool, error) {
-	if t == nil {
-		return false, fmt.Errorf("watch 跟踪器未初始化")
-	}
-
-	spec, err := t.lookupChannel(channelID)
-	if err != nil {
-		return false, err
-	}
-
-	fetched, err := t.fetchChannel(ctx, spec)
-	if err != nil {
-		return false, err
-	}
-
-	t.update(spec.ID, func(tracked *trackedChannel) { tracked.apply(spec.StartedAt, fetched) })
-	return fetched.Stream != nil, nil
-}
-
 func (t *Tracker) SyncChannels(ctx context.Context, channelIDs ...int64) error {
 	if t == nil {
 		return fmt.Errorf("watch 跟踪器未初始化")

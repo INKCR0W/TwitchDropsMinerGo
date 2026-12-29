@@ -113,29 +113,6 @@ func TestPreferredGameComesBeforeRestrictedChannel(t *testing.T) {
 	})
 }
 
-// 手动选中的频道停滞后也要回避，到期再试
-func TestSelectedChannelIsAvoidedAfterStall(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		backend := newPriorityBackend(0)
-		backend.channels[1] = liveChannel{game: apex, viewers: 900}
-		backend.uncounted[100] = always
-		scheduler := backend.start(t)
-		advanceClock(30 * time.Second)
-		assertWatching(t, scheduler, 1)
-
-		scheduler.SelectChannel(100)
-		advanceClock(testStallTimeout - time.Minute)
-		assertWatching(t, scheduler, 100)
-		advanceClock(3 * time.Minute)
-		assertWatching(t, scheduler, 1)
-		advanceClock(25 * time.Minute)
-		assertWatching(t, scheduler, 1)
-		advanceClock(22 * time.Minute)
-		assertWatching(t, scheduler, 100)
-	})
-}
-
 // 能看的频道全出问题时不停看，恢复后马上有产出，期间也不频繁换台和刷新
 func TestAllChannelsStalledKeepWatchingAndRecoverAtOnce(t *testing.T) {
 	t.Parallel()

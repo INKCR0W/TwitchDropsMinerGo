@@ -10,7 +10,7 @@ import (
 	"twitchdropsminergo/internal/gql"
 )
 
-func TestSyncChannelUpdatesDisplayNameAndOfferedCampaigns(t *testing.T) {
+func TestSingleQueryUpdatesDisplayNameAndOfferedCampaigns(t *testing.T) {
 	t.Parallel()
 
 	fakeGQL := &fakeGQLClient{
@@ -20,7 +20,7 @@ func TestSyncChannelUpdatesDisplayNameAndOfferedCampaigns(t *testing.T) {
 				return gql.Response{
 					Data: map[string]any{
 						"user": map[string]any{
-							"id":          "100",
+							"id":          "1",
 							"displayName": "Streamer",
 							"stream": map[string]any{
 								"id":           "321",
@@ -56,17 +56,13 @@ func TestSyncChannelUpdatesDisplayNameAndOfferedCampaigns(t *testing.T) {
 
 	tracker := newTestTracker(t, testTrackerOptions{gqlClient: fakeGQL})
 
-	addChannel(tracker, domain.Channel{ID: 100, Login: "streamer"})
+	addChannel(tracker, domain.Channel{ID: 1, Login: "streamer"})
 
-	online, err := tracker.SyncChannel(context.Background(), 100)
-	if err != nil {
-		t.Fatalf("SyncChannel 返回错误: %v", err)
-	}
-	if !online {
-		t.Fatal("在线频道应返回 online=true")
+	if err := queryChannel(t, tracker); err != nil {
+		t.Fatalf("查询返回错误: %v", err)
 	}
 
-	channel, ok := tracker.Channel(100)
+	channel, ok := tracker.Channel(1)
 	if !ok {
 		t.Fatal("同步后应能读取频道状态")
 	}

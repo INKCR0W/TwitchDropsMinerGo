@@ -106,12 +106,6 @@ func syncLiveChannel(t *testing.T, tracker *Tracker) {
 	}
 }
 
-// startSlowQuery 开始一次单频道查询，结果在 singleQueryDuration 后返回
-func startSlowQuery(t *testing.T, tracker *Tracker) {
-	go func() { _, _ = tracker.SyncChannel(t.Context(), 1) }()
-	synctest.Wait()
-}
-
 func goOffline(t *testing.T, tracker *Tracker) { pushStreamState(t, tracker, `{"type":"stream-down"}`) }
 
 func goOnline(t *testing.T, tracker *Tracker) { pushStreamState(t, tracker, `{"type":"stream-up"}`) }
