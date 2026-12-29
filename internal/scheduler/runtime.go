@@ -107,7 +107,7 @@ func New(options Options) (*Scheduler, error) {
 		state:             StateIdle,
 		pending:           make(pendingSteps),
 		stalls:            make(map[int64]channelStall),
-		unclaimedOutcomes: make(map[string]claimOutcome),
+		unclaimedDrops:    make(map[string]unclaimedDrop),
 		stepRequested:     make(chan struct{}, 1),
 		watchSignal:       make(chan struct{}, 1),
 	}
@@ -132,6 +132,7 @@ func (s *Scheduler) StatusSnapshot() StatusSnapshot {
 		SelectedChannelID:      s.selectedChannelID,
 		LastProgressAt:         s.lastProgressAt,
 		WatchingSince:          s.watchingSince,
+		ClaimFailure:           s.earliestClaimFailureLocked(s.nowUTC()),
 		Channels:               s.tracker.Channels(),
 		InventoryCampaignCount: len(s.snapshot.Campaigns),
 		InventoryDropCount:     len(s.snapshot.Drops),

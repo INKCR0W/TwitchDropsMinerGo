@@ -22,13 +22,29 @@ import (
 
 var errTwitchDown = errors.New("请求 Twitch 超时")
 
-// miningBackend 模拟只有一个限定频道活动的 Twitch，播放成功就按观看时长计分钟
+// claimReply 是领取接口的一次答复
+type claimReply struct {
+	rewards map[string]any
+	err     error
+}
+
+var (
+	claimGranted  = claimReply{rewards: map[string]any{"status": "ELIGIBLE_FOR_ALL", "dropType": map[string]any{"id": "ready"}}}
+	claimWithheld = claimReply{rewards: map[string]any{"status": "ELIGIBLE_FOR_ALL", "dropType": map[string]any{"id": ""}}}
+	claimFailed   = claimReply{err: errTwitchDown}
+)
+
+// miningBackend 模拟只有一个限定频道活动的 Twitch，播放成功就按观看时长计分钟。
+// 设了 claimReplies 时另有一个看满未领的掉宝，按顺序答复领取，最后一个答复一直重复
 type miningBackend struct {
 	mu            sync.Mutex
 	noCampaign    bool
 	playbackFails bool
 	refreshFails  bool
 	watched       time.Duration
+	claimReplies  []claimReply
+	claimed       bool
+	claimableTo   time.Time
 	acl           []domain.Channel
 	state         app.RuntimeState
 }
@@ -106,16 +122,47 @@ func (b *miningBackend) Refresh(context.Context, inventory.RefreshOptions) (inve
 			RealCurrentMinutes: int(b.watched.Minutes()), RequiredMinutes: 1440,
 		}},
 	})
-	return inventory.Snapshot{
+	if err != nil {
+		return inventory.Snapshot{}, err
+	}
+	snapshot := inventory.Snapshot{
 		Inventory: []*domain.DropsCampaign{campaign},
 		Campaigns: map[string]*domain.DropsCampaign{campaign.ID: campaign},
 		Drops:     map[string]*domain.TimedDrop{"drop": campaign.Drop("drop")},
-	}, err
+	}
+	if len(b.claimReplies) == 0 {
+		return snapshot, nil
+	}
+
+	// 活动结束后 24 小时内仍可领取
+	endsAt := b.claimableTo.Add(-24 * time.Hour)
+	ended, err := domain.NewCampaign(domain.CampaignSpec{
+		ID: "ended", Name: "Ended", Game: domain.Game{ID: 2, Name: "Apex"}, Linked: true, Status: "EXPIRED",
+		StartsAt: endsAt.Add(-time.Hour), EndsAt: endsAt,
+		Drops: []domain.TimedDropSpec{{
+			ID: "ready", Name: "Facemask", ClaimID: "instance", IsClaimed: b.claimed,
+			StartsAt: endsAt.Add(-time.Hour), EndsAt: endsAt, RealCurrentMinutes: 30, RequiredMinutes: 30,
+		}},
+	})
+	if err != nil {
+		return inventory.Snapshot{}, err
+	}
+	snapshot.Inventory = append(snapshot.Inventory, ended)
+	snapshot.Campaigns[ended.ID] = ended
+	snapshot.Drops["ready"] = ended.Drop("ready")
+	return snapshot, nil
 }
 
-func (b *miningBackend) Do(context.Context, gql.Operation) (gql.Response, error) {
+func (b *miningBackend) Do(_ context.Context, operation gql.Operation) (gql.Response, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if operation.OperationName == "DropsPage_ClaimDropRewards" {
+		reply := b.claimReplies[0]
+		if len(b.claimReplies) > 1 {
+			b.claimReplies = b.claimReplies[1:]
+		}
+		return gql.Response{Data: map[string]any{"claimDropRewards": reply.rewards}}, reply.err
+	}
 	return gql.Response{Data: map[string]any{"currentUser": map[string]any{"dropCurrentSession": map[string]any{
 		"dropID": "drop", "currentMinutesWatched": int(b.watched.Minutes()),
 	}}}}, nil

@@ -32,11 +32,14 @@ func (s *Scheduler) claimReadyDrops(ctx context.Context, drops []*domain.TimedDr
 
 // claimDrop 接收快照副本中的掉宝，结果按 ID 写回当前快照
 func (s *Scheduler) claimDrop(ctx context.Context, drop *domain.TimedDrop) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, s.mutationTimeout)
+	requestCtx, cancel := context.WithTimeout(ctx, s.mutationTimeout)
 	defer cancel()
 
-	outcome, err := s.requestDropClaim(ctx, drop.ClaimID)
+	outcome, err := s.requestDropClaim(requestCtx, drop.ClaimID)
 	if err != nil {
+		if ctx.Err() == nil {
+			s.recordClaimError(drop.ID, err)
+		}
 		return false, err
 	}
 

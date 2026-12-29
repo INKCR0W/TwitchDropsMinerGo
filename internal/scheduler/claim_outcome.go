@@ -2,8 +2,11 @@ package scheduler
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
+	"time"
 
 	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/inventory"
@@ -12,7 +15,8 @@ import (
 type claimVerdict int
 
 const (
-	claimRejected claimVerdict = iota
+	claimUnanswered claimVerdict = iota
+	claimRejected
 	claimWithheld
 	claimGranted
 )
@@ -22,9 +26,24 @@ type claimOutcome struct {
 	status  string
 }
 
+// unclaimedDrop 记录一个掉宝没领到的情况
+type unclaimedDrop struct {
+	answer       claimOutcome // 最近一次答复，请求出错时不变
+	failingSince time.Time    // 从连续失败的第一次算起，未发放不算失败，会清零
+	failure      string
+}
+
+func (d unclaimedDrop) failed(now time.Time, reason string) unclaimedDrop {
+	if d.failingSince.IsZero() {
+		d.failingSince = now
+	}
+	d.failure = reason
+	return d
+}
+
 // parseClaimOutcome 不看 isUserAccountConnected，徽章类掉宝领取成功时它也可能是 false
 func parseClaimOutcome(rewards map[string]any) claimOutcome {
-	outcome := claimOutcome{status: stringValue(rewards, "status")}
+	outcome := claimOutcome{verdict: claimRejected, status: stringValue(rewards, "status")}
 	switch outcome.status {
 	case "DROP_INSTANCE_ALREADY_CLAIMED":
 		outcome.verdict = claimGranted
@@ -44,13 +63,41 @@ func (s *Scheduler) recordClaimOutcome(drop *domain.TimedDrop, outcome claimOutc
 
 	if outcome.verdict == claimGranted {
 		s.snapshot.Drops[drop.ID].MarkClaimed()
-		delete(s.unclaimedOutcomes, drop.ID)
+		delete(s.unclaimedDrops, drop.ID)
 		return false
 	}
 
-	previous, recorded := s.unclaimedOutcomes[drop.ID]
-	s.unclaimedOutcomes[drop.ID] = outcome
-	return recorded && previous == outcome
+	unclaimed := s.unclaimedDrops[drop.ID]
+	repeated := unclaimed.answer == outcome
+	if outcome.verdict == claimRejected {
+		unclaimed = unclaimed.failed(s.nowUTC(), fmt.Sprintf("Twitch 拒绝认领，status=%q", outcome.status))
+	} else {
+		unclaimed = unclaimedDrop{}
+	}
+	unclaimed.answer = outcome
+	s.unclaimedDrops[drop.ID] = unclaimed
+	return repeated
+}
+
+func (s *Scheduler) recordClaimError(dropID string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unclaimedDrops[dropID] = s.unclaimedDrops[dropID].failed(s.nowUTC(), err.Error())
+}
+
+// earliestClaimFailureLocked 只看现在仍可领取的掉宝，已在别处领取或过期的不会再重试
+func (s *Scheduler) earliestClaimFailureLocked(now time.Time) ClaimFailure {
+	var earliest ClaimFailure
+	for _, dropID := range slices.Sorted(maps.Keys(s.unclaimedDrops)) {
+		unclaimed, drop := s.unclaimedDrops[dropID], s.snapshot.Drops[dropID]
+		if unclaimed.failingSince.IsZero() || drop == nil || !drop.CanClaim(now) {
+			continue
+		}
+		if earliest.Since.IsZero() || unclaimed.failingSince.Before(earliest.Since) {
+			earliest = ClaimFailure{Campaign: drop.Campaign.Name, Drop: drop.Name, Since: unclaimed.failingSince, Reason: unclaimed.failure}
+		}
+	}
+	return earliest
 }
 
 // keepClaimsLocked 用已知的认领 ID 和领取结果补上新快照缺的，库存数据可能取自认领事件之前。
@@ -84,8 +131,8 @@ func (s *Scheduler) logClaimOutcome(ctx context.Context, drop *domain.TimedDrop,
 	}
 }
 
-func (s *Scheduler) pruneUnclaimedOutcomesLocked() {
-	maps.DeleteFunc(s.unclaimedOutcomes, func(dropID string, _ claimOutcome) bool {
+func (s *Scheduler) pruneUnclaimedDropsLocked() {
+	maps.DeleteFunc(s.unclaimedDrops, func(dropID string, _ unclaimedDrop) bool {
 		return s.snapshot.Drops[dropID] == nil
 	})
 }

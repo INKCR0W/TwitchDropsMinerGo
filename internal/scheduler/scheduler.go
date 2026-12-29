@@ -118,6 +118,14 @@ type Options struct {
 	RewardPruneGrace  time.Duration
 }
 
+// ClaimFailure 是一个可以领取但连续领取失败的掉宝
+type ClaimFailure struct {
+	Campaign string
+	Drop     string
+	Since    time.Time
+	Reason   string // 最近一次失败的原因
+}
+
 type StatusSnapshot struct {
 	State                  State
 	WantedGames            []domain.Game
@@ -127,6 +135,7 @@ type StatusSnapshot struct {
 	WatchingSince          time.Time
 	LastError              string
 	ErrorSince             time.Time
+	ClaimFailure           ClaimFailure // 有多个时取最早开始失败的，没有时为零值
 	Channels               []domain.Channel
 	InventoryCampaignCount int
 	InventoryDropCount     int
@@ -172,7 +181,7 @@ type Scheduler struct {
 	watchingSince            time.Time // 从有频道可看算起，换台和换台前短暂的停看不影响，没有频道可看时清零
 	meter                    watchMeter
 	stalls                   map[int64]channelStall
-	unclaimedOutcomes        map[string]claimOutcome
+	unclaimedDrops           map[string]unclaimedDrop
 	announcedProgressDropIDs map[string]struct{}
 	lastRuntimeError         error
 	runtimeErrorSince        time.Time

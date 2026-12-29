@@ -1,8 +1,15 @@
 package scheduler
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"testing"
+	"testing/synctest"
+	"time"
+
+	"twitchdropsminergo/internal/gql"
+	"twitchdropsminergo/internal/inventory"
 )
 
 func TestParseClaimOutcome(t *testing.T) {
@@ -55,6 +62,58 @@ func TestParseClaimOutcome(t *testing.T) {
 			if got := parseClaimOutcome(rewards); got != test.want {
 				t.Fatalf("认领结果不匹配: got=%+v want=%+v", got, test.want)
 			}
+		})
+	}
+}
+
+func TestRequestErrorDoesNotRepeatWithheldWarning(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		backend := &claimBackend{}
+		scheduler, logs := runClaimScheduler(t, backend)
+		synctest.Wait()
+
+		backend.update(func(b *claimBackend) { b.requestErr = errors.New("connection reset") })
+		advanceClock(25 * time.Minute)
+		backend.update(func(b *claimBackend) { b.requestErr = nil })
+		advanceClock(20 * time.Minute)
+
+		assertClaimState(t, scheduler, backend, 3, false)
+		assertLogCount(t, logs, 1, "level=WARN", "认领掉宝失败")
+		assertLogCount(t, logs, 1, "level=WARN", "Twitch 未发放掉宝")
+	})
+}
+
+func TestClaimFailureIgnoresCancellation(t *testing.T) {
+	t.Parallel()
+	for name, canceled := range map[string]bool{"外层取消": true, "请求自己超时": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				scheduler := newTestScheduler(t, testSchedulerOptions{
+					now: time.Now,
+					gqlClient: grantingGQLClient(func(ctx context.Context, _ gql.Operation) error {
+						if canceled {
+							cancel()
+						}
+						return sleepContext(ctx, time.Hour)
+					}),
+				})
+				snapshot, err := (&claimBackend{}).Refresh(ctx, inventory.RefreshOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				scheduler.snapshot = snapshot
+
+				if _, err := scheduler.claimDrop(ctx, snapshot.Drops[claimTestDropID]); err == nil {
+					t.Fatal("前置条件: 领取应失败")
+				}
+				if failure := scheduler.StatusSnapshot().ClaimFailure; failure.Since.IsZero() != canceled {
+					t.Fatalf("领取失败的记录不匹配: %+v", failure)
+				}
+			})
 		})
 	}
 }

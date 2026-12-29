@@ -263,6 +263,12 @@ func TestBuildRuntimeObservationHealth(t *testing.T) {
 		{name: "观看很久且有进展", auth: loggedIn, snapshot: scheduler.StatusSnapshot{
 			WatchingSince: now.Add(-5 * time.Hour), LastProgressAt: now.Add(time.Second - noProgressLimit),
 		}},
+		{name: "领取失败不满时限", auth: loggedIn, snapshot: scheduler.StatusSnapshot{
+			ClaimFailure: scheduler.ClaimFailure{Since: now.Add(time.Second - claimFailureLimit)},
+		}},
+		{name: "没有进展先于领取失败", auth: loggedIn, snapshot: scheduler.StatusSnapshot{
+			WatchingSince: now.Add(-noProgressLimit), ClaimFailure: scheduler.ClaimFailure{Since: now.Add(-claimFailureLimit)},
+		}, reason: "没有任何进展"},
 		{name: "空闲很久", auth: loggedIn, snapshot: scheduler.StatusSnapshot{LastProgressAt: now.Add(-5 * time.Hour)}},
 	}
 
