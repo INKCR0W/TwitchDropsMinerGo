@@ -54,7 +54,6 @@ func simulatePipeline(t *testing.T, seed uint64) {
 	randomBelow := func(limit time.Duration) time.Duration { return time.Duration(random.Int64N(int64(limit))) }
 
 	scheduler := newTestScheduler(t, testSchedulerOptions{now: time.Now})
-	scheduler.inventoryInitialized = true
 	startedAt := time.Now()
 	recoverAt := 5*time.Minute + randomBelow(10*time.Minute)
 
@@ -123,9 +122,7 @@ func simulatePipeline(t *testing.T, seed uint64) {
 	settleBy := recoverAt + 2*DefaultErrorRetryDelay + time.Duration(2*len(pipeline))*stepLimit
 	ctx, cancel := context.WithTimeout(t.Context(), settleBy)
 	defer cancel()
-	if err := scheduler.runPipeline(ctx, runStep); err != nil {
-		t.Errorf("主循环返回错误: %v", err)
-	}
+	scheduler.runPipeline(ctx, runStep)
 	if status := scheduler.StatusSnapshot(); slices.ContainsFunc(pipeline, isUnfinished) || status.LastError != "" {
 		t.Errorf("故障在 %s 结束，到 %s 仍没有恢复: LastError=%q runs=%v", recoverAt, settleBy, status.LastError, runs)
 	}

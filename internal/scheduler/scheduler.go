@@ -172,7 +172,6 @@ type Scheduler struct {
 	state                    State
 	pending                  pendingSteps
 	snapshot                 inventory.Snapshot
-	inventoryInitialized     bool
 	wantedGames              []domain.Game
 	watchingChannelID        int64
 	lastProgressAt           time.Time // 最近一次真实进展，换台和停看都不清

@@ -50,7 +50,6 @@ func (s *Scheduler) handleInventoryFetch(ctx context.Context) (State, error) {
 	s.snapshot = snapshot
 	s.pruneUnclaimedDropsLocked()
 	s.pruneChannelRecordsLocked(now)
-	s.inventoryInitialized = true
 	s.mu.Unlock()
 
 	if err := s.ensureUserTopics(); err != nil {

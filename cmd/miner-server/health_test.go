@@ -80,6 +80,19 @@ func TestHealthWhileStepKeepsFailing(t *testing.T) {
 	})
 }
 
+func TestHealthWhileFirstRefreshKeepsFailing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		backend := &miningBackend{refreshFails: true}
+		startMining(t, backend, 10)
+		assertHealthy(t, backend.healthAfter(stepFailureLimit-justBefore))
+		assertUnhealthy(t, backend.healthAfter(2*justBefore), errTwitchDown.Error())
+
+		backend.change(func() { backend.refreshFails = false })
+		assertHealthy(t, backend.healthAfter(recoveredBy))
+	})
+}
+
 func TestHealthWhileIdle(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

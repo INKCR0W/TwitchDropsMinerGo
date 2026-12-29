@@ -73,11 +73,12 @@ func (s *Scheduler) Run(ctx context.Context) error {
 	}()
 
 	s.requestStep(StateInventoryFetch)
-	return s.runPipeline(ctx, s.runStep)
+	s.runPipeline(ctx, s.runStep)
+	return nil
 }
 
 // runPipeline 每次都走到流水线末尾才查待办表，否则频繁的刷新请求会让选频道一直执行不到
-func (s *Scheduler) runPipeline(ctx context.Context, runStep func(context.Context, State) (State, error)) error {
+func (s *Scheduler) runPipeline(ctx context.Context, runStep func(context.Context, State) (State, error)) {
 	step := noStep
 	for ctx.Err() == nil {
 		if step == noStep {
@@ -87,16 +88,12 @@ func (s *Scheduler) runPipeline(ctx context.Context, runStep func(context.Contex
 
 		s.enterStep(step)
 		next, err := runStep(ctx, step)
-		if err != nil {
-			if !s.hasInventorySnapshot() {
-				return err
-			}
+		if err != nil && ctx.Err() == nil {
 			s.retryLater(step, err)
 			next = StateChannelSwitch
 		}
 		step = next
 	}
-	return nil
 }
 
 func (s *Scheduler) runStep(ctx context.Context, step State) (State, error) {
@@ -184,7 +181,7 @@ func (s *Scheduler) requestStepAfter(step State, delay time.Duration) {
 // retryLater 把失败的步骤放回待办表，执行期间又收到的同一请求也一起推迟
 func (s *Scheduler) retryLater(step State, err error) {
 	s.logger.Warn(
-		"调度步骤失败，先用现有数据继续观看",
+		"调度步骤失败，稍后重试",
 		"state", step,
 		"error", err,
 		"retry_delay", s.errorRetryDelay.String(),
@@ -196,10 +193,4 @@ func (s *Scheduler) retryLater(step State, err error) {
 		s.runtimeErrorSince = s.nowUTC()
 	}
 	s.lastRuntimeError = err
-}
-
-func (s *Scheduler) hasInventorySnapshot() bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.inventoryInitialized
 }

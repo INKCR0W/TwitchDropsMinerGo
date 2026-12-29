@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,28 +14,41 @@ import (
 	"twitchdropsminergo/internal/inventory"
 )
 
-func TestRunReturnsInventoryRefreshErrorWhenSnapshotMissing(t *testing.T) {
+func TestRunRetriesFirstRefresh(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		refreshErr := errors.New("temporary gql failure")
+		var refreshCalls atomic.Int32
+		scheduler := newTestScheduler(t, testSchedulerOptions{now: time.Now, refresher: &fakeRefresher{
+			refreshFunc: func(context.Context, inventory.RefreshOptions) (inventory.Snapshot, error) {
+				if refreshCalls.Add(1) <= 2 {
+					return inventory.Snapshot{}, refreshErr
+				}
+				return inventory.Snapshot{}, nil
+			},
+		}})
 
-	refreshErr := errors.New("temporary gql failure")
-	refreshCalls := 0
-	scheduler := newTestScheduler(t, testSchedulerOptions{refresher: &fakeRefresher{
-		refreshFunc: func(context.Context, inventory.RefreshOptions) (inventory.Snapshot, error) {
-			refreshCalls++
-			return inventory.Snapshot{}, refreshErr
-		},
-	}})
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- scheduler.Run(ctx) }()
 
-	err := scheduler.Run(context.Background())
-	if !errors.Is(err, refreshErr) {
-		t.Fatalf("首次启动无快照时应返回 refresh 错误，实际错误: %v", err)
-	}
-	if refreshCalls != 1 {
-		t.Fatalf("首次启动无快照失败时不应重试，refreshCalls=%d", refreshCalls)
-	}
-	if state := scheduler.StatusSnapshot().State; state != StateExit {
-		t.Fatalf("退出后状态应为 EXIT: %s", state)
-	}
+		for retries, wantFailed := range []bool{true, true, false} {
+			synctest.Wait()
+			calls, failed := int(refreshCalls.Load()), scheduler.StatusSnapshot().LastError != ""
+			if calls != retries+1 || failed != wantFailed {
+				t.Fatalf("重试 %d 次后不符: 刷新 %d 次，失败=%t", retries, calls, failed)
+			}
+			time.Sleep(DefaultErrorRetryDelay)
+		}
+
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("停机时不应返回错误: %v", err)
+		}
+		if state := scheduler.StatusSnapshot().State; state != StateExit {
+			t.Fatalf("退出后状态应为 EXIT: %s", state)
+		}
+	})
 }
 
 func TestInterruptedRefreshClaimsDropsInSameRound(t *testing.T) {
