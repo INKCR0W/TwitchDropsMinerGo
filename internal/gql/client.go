@@ -252,7 +252,7 @@ func (c *Client) do(ctx context.Context, payload any, single bool) ([]BatchResul
 func (c *Client) buildHeaders(ctx context.Context) (http.Header, error) {
 	headers := make(http.Header)
 	headers.Set("Accept", "*/*")
-	// 交给 net/http 自动协商并解压 gzip，手动设置会关闭透明解压。
+	// 交给 net/http 自动协商并解压 gzip，手动设置会关闭透明解压
 	headers.Set("Accept-Language", "en-US")
 	headers.Set("Pragma", "no-cache")
 	headers.Set("Cache-Control", "no-cache")
