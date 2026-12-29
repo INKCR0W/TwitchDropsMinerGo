@@ -7,6 +7,18 @@ import (
 	"time"
 )
 
+// flap 让频道 1 反复上下播一天，每次都刷新库存
+func (b *stallBackend) flap(scheduler *Scheduler, online, offline time.Duration) {
+	for b.elapsed() < 24*time.Hour {
+		advanceClock(online)
+		b.update(1, func(channel *liveChannel) { channel.offline = true })
+		scheduler.Reload()
+		advanceClock(offline)
+		b.update(1, func(channel *liveChannel) { channel.offline = false })
+		scheduler.Reload()
+	}
+}
+
 // 优先游戏的频道全坏时，每次再试之间让出三个时限给其他游戏
 func TestRetriesLeaveTimeForOtherGames(t *testing.T) {
 	t.Parallel()
@@ -25,7 +37,7 @@ func TestRetriesLeaveTimeForOtherGames(t *testing.T) {
 					return backend.elapsed()
 				}
 				advanceClock(time.Duration(stalled) * testStallTimeout)
-				for !backend.logs.contains("stall_count=2") {
+				for !backend.logs.contains("repeated=true") {
 					advanceClock(30 * time.Second)
 				}
 				for range 8 {
@@ -50,7 +62,7 @@ func TestUntriedChannelIsWatchedBetweenRetries(t *testing.T) {
 		backend := newPriorityBackend(4)
 		backend.channels[5] = liveChannel{game: apex, viewers: 10, offline: true}
 		scheduler := backend.start(t)
-		for !backend.logs.contains("stall_count=2") {
+		for !backend.logs.contains("repeated=true") {
 			advanceClock(30 * time.Second)
 		}
 		advanceClock(time.Minute)
@@ -78,31 +90,6 @@ func TestPreferredChannelIsRetriedWhileOtherGameStalls(t *testing.T) {
 		advanceClock(stallDecidedBy + 3*testStallTimeout + stallDecidedBy)
 		assertWatching(t, scheduler, 1)
 	})
-}
-
-// 好频道短暂卡住后，先看最近停滞的，不必等几个长期坏频道轮完
-func TestRecoveredChannelIsRetriedBeforeStalledOnes(t *testing.T) {
-	t.Parallel()
-	for _, stalled := range []int64{1, 2, 3} {
-		t.Run(fmt.Sprintf("坏频道%d", stalled), func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				const stuckAt = 10 * time.Hour
-				backend := newPriorityBackend(stalled)
-				backend.chain.minutes = 6000
-				good := stalled + 1
-				backend.channels[good] = liveChannel{game: apex, viewers: 10}
-				backend.uncounted[good] = outage{from: stuckAt, to: stuckAt + 25*time.Minute}
-				scheduler := backend.start(t)
-				advanceClock(stuckAt)
-				assertWatching(t, scheduler, good)
-
-				// 停滞后先再试一个坏频道，隔满三个时限后等到下一次刷新就轮到它
-				advanceClock(2*stallDecidedBy + 3*testStallTimeout + DefaultMaintenanceReload)
-				assertWatching(t, scheduler, good)
-			})
-		})
-	}
 }
 
 // 所有频道都停滞过时按到期先后轮着试，恢复了的频道一轮之内就能轮到
@@ -136,68 +123,72 @@ func TestStalledChannelsTakeTurnsAcrossGames(t *testing.T) {
 	}
 }
 
-// 回避从三个时限开始，连续停滞逐次加倍到上限，有进展后从头计
-func TestAvoidanceDoublesUntilProgress(t *testing.T) {
+// 不论时限多长、连续失败几次，都是三个时限后再试
+func TestRetryIntervalDoesNotGrow(t *testing.T) {
+	t.Parallel()
+	for _, stallMinutes := range []int{5, 10, 60} {
+		t.Run(fmt.Sprintf("时限%d", stallMinutes), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				backend := newPriorityBackend(1)
+				backend.settings.WatchStallMinutes = stallMinutes
+				backend.chain.minutes = 6000
+				scheduler := backend.start(t)
+				advanceClock(30 * time.Second)
+
+				for range 5 {
+					for scheduler.WatchingChannelID() == 1 {
+						advanceClock(30 * time.Second)
+					}
+					assertWatching(t, scheduler, 100)
+					leftAt := backend.elapsed()
+					for scheduler.WatchingChannelID() == 100 {
+						advanceClock(30 * time.Second)
+					}
+					want := 3 * time.Duration(stallMinutes) * time.Minute
+					if got := backend.elapsed() - leftAt; got < want-time.Minute || got > want+DefaultMaintenanceReload+time.Minute {
+						t.Fatalf("应在 %s 后的下一次刷新时再试，实际过了 %s\n%s", want, got, backend.logs)
+					}
+				}
+			})
+		})
+	}
+}
+
+// 坏频道每次没看满时限就下播一会，也不能占着大部分时间
+func TestInterruptedChannelStillGivesWay(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		const first = stallCooldownTrials * testStallTimeout
-		var waits []time.Duration
-		for wait := first; wait < maxStallCooldown; wait *= 2 {
-			waits = append(waits, wait)
-		}
-		waits = append(waits, maxStallCooldown, maxStallCooldown, maxStallCooldown)
-
-		// 每次停滞后到期再等下一次刷新，恢复排在这些再试之后，恢复后再留出一轮回避
-		const perRetry = stallDecidedBy + DefaultMaintenanceReload
-		recoversAt := perRetry
-		for _, wait := range waits {
-			recoversAt += wait + perRetry
-		}
-		stallsAgainAt := recoversAt + maxStallCooldown + 2*perRetry
 		backend := newPriorityBackend(1)
-		backend.chain.minutes = 6000
-		backend.uncounted[1] = outage{to: recoversAt}
-		backend.frozen = map[string]outage{"campaign-apex": {from: stallsAgainAt, to: always.to}}
+		backend.pushes, backend.chain.minutes = true, 6000
 		scheduler := backend.start(t)
-		advanceClock(30 * time.Second)
-		assertWatching(t, scheduler, 1)
 
-		// retryAfter 返回离开频道 1 多久后回来
-		retryAfter := func() time.Duration {
-			for scheduler.WatchingChannelID() == 1 {
-				advanceClock(30 * time.Second)
-			}
-			assertWatching(t, scheduler, 100)
-			leftAt := backend.elapsed()
-			for scheduler.WatchingChannelID() == 100 {
-				advanceClock(30 * time.Second)
-			}
-			return backend.elapsed() - leftAt
+		backend.flap(scheduler, testStallTimeout-2*time.Minute, 2*time.Minute)
+		if got := backend.minutes("campaign-rust"); got < 16*60 {
+			t.Fatalf("正常的频道应占大部分时间，一天只挂了 %d 分钟\n%s", got, backend.logs)
 		}
-		assertRetryAfter := func(waits ...time.Duration) {
-			t.Helper()
-			for _, want := range waits {
-				if got := retryAfter(); got < want-time.Minute || got > want+DefaultMaintenanceReload+time.Minute {
-					t.Fatalf("应在 %s 后的下一次刷新时再试，实际过了 %s\n%s", want, got, backend.logs)
-				}
-			}
-		}
-
-		assertRetryAfter(waits...)
-		advanceClock(stallsAgainAt - backend.elapsed())
-		assertWatching(t, scheduler, 1)
-		assertRetryAfter(waits[:2]...)
 	})
 }
 
-func TestAvoidanceIsCapped(t *testing.T) {
+// 正常的频道每次换走前都有一小段还没看到进展，多次累计起来也不能判成停滞
+func TestInterruptedGoodChannelIsNotStalled(t *testing.T) {
 	t.Parallel()
-	for _, test := range []struct {
-		count   int
-		timeout time.Duration
-	}{{count: 1, timeout: maxStallCooldown}, {count: 200, timeout: 10 * time.Minute}} {
-		if avoided := (channelStall{count: test.count}).cooldown(test.timeout); avoided != maxStallCooldown {
-			t.Fatalf("时限 %s、连续停滞 %d 次应回避 %s，实际 %s", test.timeout, test.count, maxStallCooldown, avoided)
+	for _, pushes := range []bool{true, false} {
+		for _, online := range []time.Duration{20 * time.Second, 50 * time.Second, 90 * time.Second, 110 * time.Second, 150 * time.Second, 5*time.Minute + 50*time.Second} {
+			t.Run(fmt.Sprintf("推送%t每次%s", pushes, online), func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					backend := newPriorityBackend(0)
+					backend.channels[1] = liveChannel{game: apex, viewers: 900}
+					backend.pushes, backend.chain.minutes = pushes, 6000
+					scheduler := backend.start(t)
+
+					backend.flap(scheduler, online, time.Minute)
+					if backend.minutes("campaign-apex") == 0 || backend.logs.contains(channelStalledLog) {
+						t.Fatalf("正常的频道不应判停滞，挂了 %d 分钟\n%s", backend.minutes("campaign-apex"), backend.logs)
+					}
+				})
+			})
 		}
 	}
 }

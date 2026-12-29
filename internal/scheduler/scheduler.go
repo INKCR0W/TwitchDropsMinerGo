@@ -180,7 +180,7 @@ type Scheduler struct {
 	lastProgressAt           time.Time // 最近一次真实进展，换台和停看都不清
 	watchingSince            time.Time // 从有频道可看算起，换台和换台前短暂的停看不影响，没有频道可看时清零
 	meter                    watchMeter
-	stalls                   map[int64]channelStall
+	records                  map[int64]channelRecord
 	unclaimedDrops           map[string]unclaimedDrop
 	announcedProgressDropIDs map[string]struct{}
 	lastRuntimeError         error

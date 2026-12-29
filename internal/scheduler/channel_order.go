@@ -46,8 +46,8 @@ type channelRank struct {
 	avoidedUntil time.Time // 原定回避到什么时候，不在回避时为零值，所以回避中的排在最后，先到期的先看
 	game         int       // 游戏的规划顺序，手动选中的频道在所有游戏之前
 	unrestricted int       // 限定频道为 0，其他为 1
-	stallCount   int       // 不影响奖励活动的停滞也算，同样能挂奖励时先看普通活动也有进度的
-	stalledAt    time.Time // 最近停滞的先看，好频道短暂卡住后不用等长期没有进度的频道轮完
+	stalled      int       // 停滞后还没恢复为 1。不影响奖励活动的停滞也算，同样能挂奖励时先看普通活动也有进度的
+	progressedAt time.Time // 停滞中的频道里最近有过进展的先看
 }
 
 func (r channelRank) compare(other channelRank) int {
@@ -55,9 +55,17 @@ func (r channelRank) compare(other channelRank) int {
 		r.avoidedUntil.Compare(other.avoidedUntil),
 		cmp.Compare(r.game, other.game),
 		cmp.Compare(r.unrestricted, other.unrestricted),
-		cmp.Compare(r.stallCount, other.stallCount),
-		other.stalledAt.Compare(r.stalledAt),
+		cmp.Compare(r.stalled, other.stalled),
+		other.progressedAt.Compare(r.progressedAt),
 	)
+}
+
+// rankedChannel 是能看的频道和选台的依据
+type rankedChannel struct {
+	domain.Channel
+	rank      channelRank
+	stall     channelStall
+	retryable bool // 停滞影响要挂的活动，但不再回避
 }
 
 // plannedRank 只按游戏规划和是否限定排，不看停滞和手动选中
@@ -69,50 +77,71 @@ func (s *Scheduler) plannedRank(channel domain.Channel, wantedGames []domain.Gam
 	return rank
 }
 
-// rankChannel 返回频道的先后，不在播或没有活动能推进时 watchable 为 false
-func (s *Scheduler) rankChannel(channel domain.Channel) (rank channelRank, watchable bool) {
+// rankChannelLocked 给频道排先后，不在播或没有活动能推进时 watchable 为 false
+func (s *Scheduler) rankChannelLocked(channel domain.Channel, now time.Time) (ranked rankedChannel, watchable bool) {
 	if !channel.Online() {
-		return channelRank{}, false
+		return rankedChannel{}, false
 	}
-	now := s.nowUTC()
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	campaign := s.activeCampaignLocked(now, &channel)
 	if campaign == nil {
-		return channelRank{}, false
+		return rankedChannel{}, false
 	}
 
-	stall := s.stalls[channel.ID]
-	rank = s.plannedRank(channel, s.wantedGames)
-	rank.avoidedUntil = s.avoidedUntilLocked(stall.on(campaign), now)
-	rank.stallCount, rank.stalledAt = stall.count, stall.at
+	record := s.records[channel.ID]
+	rank := s.plannedRank(channel, s.wantedGames)
 	if channel.ID == s.selectedChannelID {
 		rank.game = -1
 	}
-	return rank, true
+	if s.stallTimeoutLocked() == 0 || !record.stall.active() {
+		return rankedChannel{Channel: channel, rank: rank}, true
+	}
+	rank.stalled, rank.progressedAt = 1, record.progressedAt
+	affected := record.stall.on(campaign).active()
+	if affected {
+		rank.avoidedUntil = s.avoidedUntilLocked(record.stall, now)
+	}
+	return rankedChannel{channel, rank, record.stall, affected && rank.avoidedUntil.IsZero()}, true
 }
 
-// bestChannel 返回最该看的频道，并列时取排在前面的
+// bestChannel 返回最该看的频道，并列时取排在前面的。有停滞中的频道比它更优先、又不再回避时，先再试一个
 func (s *Scheduler) bestChannel(channels []domain.Channel) (best domain.Channel, found bool) {
-	var bestRank channelRank
+	now := s.nowUTC()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var steady *rankedChannel // 不算再试的频道里最该看的
+	var stalled []rankedChannel
 	for _, channel := range channels {
-		if rank, watchable := s.rankChannel(channel); watchable && (!found || rank.compare(bestRank) < 0) {
-			best, bestRank, found = channel, rank, true
+		ranked, watchable := s.rankChannelLocked(channel, now)
+		if !watchable {
+			continue
+		}
+		if ranked.stall.active() {
+			stalled = append(stalled, ranked)
+		}
+		if !ranked.retryable && (steady == nil || ranked.rank.compare(steady.rank) < 0) {
+			steady = &ranked
 		}
 	}
-	return best, found
+
+	if retry := nextRetry(stalled, steady); retry != nil {
+		return retry.Channel, true
+	}
+	if steady == nil {
+		return domain.Channel{}, false
+	}
+	return steady.Channel, true
 }
 
 // shouldSwitch 返回频道是否比正在看的更该看，并列时不换
 func (s *Scheduler) shouldSwitch(channel domain.Channel) bool {
-	rank, watchable := s.rankChannel(channel)
-	if !watchable {
-		return false
-	}
 	watching := s.currentWatchingChannel()
-	if watching == nil {
-		return true
+	now := s.nowUTC()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	candidate, watchable := s.rankChannelLocked(channel, now)
+	if !watchable || watching == nil {
+		return watchable
 	}
-	current, watchable := s.rankChannel(*watching)
-	return !watchable || rank.compare(current) < 0
+	current, watchable := s.rankChannelLocked(*watching, now)
+	return !watchable || candidate.rank.compare(current.rank) < 0
 }

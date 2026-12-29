@@ -106,7 +106,7 @@ func New(options Options) (*Scheduler, error) {
 		rewardPruneGrace:  rewardPruneGrace,
 		state:             StateIdle,
 		pending:           make(pendingSteps),
-		stalls:            make(map[int64]channelStall),
+		records:           make(map[int64]channelRecord),
 		unclaimedDrops:    make(map[string]unclaimedDrop),
 		stepRequested:     make(chan struct{}, 1),
 		watchSignal:       make(chan struct{}, 1),

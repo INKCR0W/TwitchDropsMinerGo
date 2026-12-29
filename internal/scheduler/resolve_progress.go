@@ -13,18 +13,16 @@ import (
 // twitchReportTimeout 是等推送的时长，看了这么久没有收到进度就去查询
 const twitchReportTimeout = 2 * time.Minute
 
-// watchMeter 累计当前频道的观看时长。按得到答复的心跳计，每次固定计一个间隔，
+// watchMeter 累计当前频道的观看时长。按 settleRound 结算的心跳计，每次固定计一个间隔，
 // 看时钟会把休眠和校时也算进去
 type watchMeter struct {
-	idle       time.Duration // 没有任何进展，被拒绝播放的也算
 	unreported time.Duration // Twitch 没有报告增长，满两分钟就查询并减一分钟，所以查不到增长时每分钟查一次
 	reward     time.Duration // 奖励活动还没计入的零头
-	refused    bool          // 最近一次心跳被拒绝播放
 }
 
-// settleRound 结算一次得到答复的心跳：给奖励活动计时，到时间就查询进度，没有进展满时限时处理停滞
-func (s *Scheduler) settleRound(ctx context.Context, channel domain.Channel, refused bool) {
-	rewardDue, pollDue := s.addRound(&channel, refused)
+// settleRound 结算一次算在频道头上的心跳：给奖励活动计时，到时间就查询进度，没有进展满时限时处理停滞
+func (s *Scheduler) settleRound(ctx context.Context, channel domain.Channel, played bool) {
+	rewardDue, pollDue := s.addRound(&channel, played)
 	if rewardDue && s.bookRewardMinute(&channel) {
 		s.requestStep(StateInventoryFetch)
 		return
@@ -40,7 +38,7 @@ func (s *Scheduler) settleRound(ctx context.Context, channel domain.Channel, ref
 	if s.refreshWhenChannelExhausted(channel) {
 		return
 	}
-	if err != nil && !refused {
+	if err != nil && played {
 		s.estimateMinute(&channel)
 	}
 	if s.settleStall(channel.ID, err == nil) {
@@ -49,17 +47,19 @@ func (s *Scheduler) settleRound(ctx context.Context, channel domain.Channel, ref
 }
 
 // addRound 记一次心跳，返回奖励活动是否又看满一分钟，以及是否该查询进度
-func (s *Scheduler) addRound(channel *domain.Channel, refused bool) (rewardDue, pollDue bool) {
+func (s *Scheduler) addRound(channel *domain.Channel, played bool) (rewardDue, pollDue bool) {
 	now := s.nowUTC()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.meter.refused = refused
-	s.meter.idle += s.watchInterval
+	s.updateRecordLocked(channel.ID, now, func(record *channelRecord) {
+		record.idle += s.watchInterval
+		record.playFailed = !played
+	})
 	if s.meter.unreported += s.watchInterval; s.meter.unreported >= twitchReportTimeout {
 		s.meter.unreported -= time.Minute
 		pollDue = true
 	}
-	if refused {
+	if !played {
 		return false, pollDue
 	}
 

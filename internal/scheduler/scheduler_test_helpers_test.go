@@ -185,7 +185,7 @@ func requestedStep(s *Scheduler) State {
 }
 
 func canWatch(s *Scheduler, channel domain.Channel) bool {
-	_, watchable := s.rankChannel(channel)
+	_, watchable := s.bestChannel([]domain.Channel{channel})
 	return watchable
 }
 
@@ -193,7 +193,7 @@ func canWatch(s *Scheduler, channel domain.Channel) bool {
 func settleRounds(t *testing.T, s *Scheduler, channel domain.Channel, elapsed time.Duration) {
 	t.Helper()
 	for range elapsed / s.watchInterval {
-		s.settleRound(t.Context(), channel, false)
+		s.settleRound(t.Context(), channel, true)
 	}
 }
 

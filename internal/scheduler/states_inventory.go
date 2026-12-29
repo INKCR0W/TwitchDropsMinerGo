@@ -39,9 +39,9 @@ func (s *Scheduler) handleInventoryFetch(ctx context.Context) (State, error) {
 	if watching != nil {
 		if s.creditRefreshedMinutesLocked(snapshot, watching, now) {
 			s.judgeStallLocked(watching.ID, now)
-		} else if s.stallDueLocked() {
+		} else if s.stallDueLocked(watching.ID) {
 			// 重新计时，否则满时限后每分钟都要再刷新一次
-			s.meter.idle = 0
+			s.updateRecordLocked(watching.ID, now, func(record *channelRecord) { record.idle = 0 })
 		}
 	}
 	s.mergeRewardProgressLocked(snapshot, now)
@@ -49,6 +49,7 @@ func (s *Scheduler) handleInventoryFetch(ctx context.Context) (State, error) {
 	snapshot = snapshot.WithPrevious(s.snapshot, now, options)
 	s.snapshot = snapshot
 	s.pruneUnclaimedDropsLocked()
+	s.pruneChannelRecordsLocked(now)
 	s.inventoryInitialized = true
 	s.mu.Unlock()
 

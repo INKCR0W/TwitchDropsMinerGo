@@ -53,12 +53,12 @@ func (s *Scheduler) campaignCountsLocked(campaign *domain.DropsCampaign, now tim
 
 // activeCampaignLocked 返回此刻在频道上挂的活动：没有停滞的优先，再看剩余分钟
 func (s *Scheduler) activeCampaignLocked(now time.Time, channel *domain.Channel) *domain.DropsCampaign {
-	stall := s.stalls[channel.ID]
+	stall := s.records[channel.ID].stall
 	var selected *domain.DropsCampaign
 	for _, campaign := range s.snapshot.Inventory {
 		if s.campaignCountsLocked(campaign, now, channel) &&
 			(selected == nil || cmp.Or(
-				cmp.Compare(stall.on(campaign).count, stall.on(selected).count),
+				stall.on(campaign).at.Compare(stall.on(selected).at),
 				cmp.Compare(campaign.RemainingMinutes(), selected.RemainingMinutes()),
 				cmp.Compare(campaign.ID, selected.ID),
 			) < 0) {

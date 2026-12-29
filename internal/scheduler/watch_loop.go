@@ -106,10 +106,9 @@ func (s *Scheduler) watchLoop(ctx context.Context) {
 			return
 		}
 
-		// 其他失败可能是断网或 Twitch 故障，不能算在频道头上
-		refused := errors.Is(watchErr, watch.ErrPlaybackRefused)
-		if played || refused {
-			s.settleRound(ctx, channel, refused)
+		// 曾经停滞的频道播放失败一律计时，否则再试没有结论，别的频道一直轮不到。从没停滞的只计明确拒绝，其他失败可能是断网或 Twitch 故障
+		if played || errors.Is(watchErr, watch.ErrPlaybackRefused) || s.hasStalled(channelID) {
+			s.settleRound(ctx, channel, played)
 		}
 
 		elapsed := s.nowUTC().Sub(sentAt)
