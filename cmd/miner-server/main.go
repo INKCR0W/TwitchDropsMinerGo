@@ -266,7 +266,7 @@ func parseArgs(args []string) (cliOptions, error) {
 
 // failStartup 在启动等待期间区分正常停止与失败
 func failStartup(ctx context.Context, application *app.App, logger *slog.Logger, message string, err error) int {
-	if ctx.Err() != nil {
+	if isInterrupted(ctx, err) {
 		logger.Info("启动期间收到停止信号，服务停止")
 		return 0
 	}

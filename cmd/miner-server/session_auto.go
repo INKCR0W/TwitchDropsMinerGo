@@ -39,7 +39,7 @@ func (s *portableAuthState) Validate(ctx context.Context) error {
 	imported, importErr := importDefaultSession(ctx, s.sessionFile, s.State, s.logger)
 	if importErr != nil {
 		importErr = &sessionFileError{path: s.sessionFile, err: importErr}
-		if ctx.Err() != nil || errors.Is(importErr, auth.ErrValidateUnavailable) {
+		if ctx.Err() != nil || canRetryImport(importErr) {
 			return importErr
 		}
 		return fmt.Errorf("%w；%w", err, importErr)
@@ -53,6 +53,11 @@ func (s *portableAuthState) Validate(ctx context.Context) error {
 		s.logger.Info("已自动导入 Android 登录会话", "user_id", userID)
 	}
 	return s.State.Validate(ctx)
+}
+
+// canRetryImport 判断导入失败后能否用同一登录重试，不需要用户重新登录
+func canRetryImport(err error) bool {
+	return errors.Is(err, auth.ErrValidateUnavailable) || errors.Is(err, auth.ErrLoginNotSaved)
 }
 
 func (s *portableAuthState) HeadersProvider(options auth.HeadersOptions) func(context.Context) (http.Header, error) {

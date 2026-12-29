@@ -22,6 +22,13 @@ import (
 
 const maxManualCallbackBytes = 8 * 1024
 
+// errInputInterrupted 表示用户在关闭回显的终端按了 Ctrl+C，此时不会产生信号，ctx 也不会取消
+var errInputInterrupted = errors.New("用户中断了输入")
+
+func isInterrupted(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, errInputInterrupted)
+}
+
 func runBrowserLogin(ctx context.Context, layout runtime.Layout, settings config.Settings, logger *slog.Logger, input io.Reader, output io.Writer) int {
 	state, client, err := newSessionAuthState(layout, settings, logger)
 	if err != nil {
@@ -35,14 +42,18 @@ func runBrowserLogin(ctx context.Context, layout runtime.Layout, settings config
 	}()
 	login := browserLogin{state: state, layout: layout, logger: logger, input: input, output: output}
 	if err := login.run(ctx); err != nil {
-		message := "浏览器登录失败"
-		if ctx.Err() != nil {
-			message = "登录已中断，没有保存"
-		}
-		logger.Error(message, "error", err)
-		return 1
+		return failLogin(ctx, logger, err)
 	}
 	return 0
+}
+
+func failLogin(ctx context.Context, logger *slog.Logger, err error) int {
+	message := "浏览器登录失败"
+	if isInterrupted(ctx, err) {
+		message = "登录已中断，没有保存"
+	}
+	logger.Error(message, "error", err)
+	return 1
 }
 
 // browserLogin 引导用户在浏览器登录并保存结果，-login 和终端启动共用
@@ -113,7 +124,7 @@ func (l browserLogin) save(ctx context.Context, session auth.Session) error {
 	deadline := time.Now().Add(retryLimit)
 	for {
 		err := l.state.ImportSession(ctx, session)
-		if !errors.Is(err, auth.ErrValidateUnavailable) && !errors.Is(err, auth.ErrLoginNotSaved) {
+		if !canRetryImport(err) {
 			return err
 		}
 		if ctx.Err() != nil {
@@ -198,7 +209,7 @@ func readHiddenCallback(input io.Reader) (string, error) {
 	}{input, io.Discard}, "")
 	line, err := terminal.ReadPassword("")
 	if errors.Is(err, io.EOF) {
-		return "", context.Canceled
+		return "", errInputInterrupted
 	}
 	if err != nil {
 		return "", errors.New("读取授权结果失败")

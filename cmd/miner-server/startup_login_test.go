@@ -10,9 +10,13 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"twitchdropsminergo/internal/auth"
+	"twitchdropsminergo/internal/config"
+	"twitchdropsminergo/internal/scheduler"
+	"twitchdropsminergo/internal/storage/storagetest"
 )
 
 func TestStartupLoginDoesNotContinueAfterCancellation(t *testing.T) {
@@ -75,6 +79,7 @@ func TestStartupExplainsWhyLeftoverSessionIsNotUsed(t *testing.T) {
 		}, true, "格式无效"},
 		{"登录被拒绝", func(_ *testing.T, f *portableFixture) { f.newStatus.Store(http.StatusUnauthorized) }, true, "HTTP 401"},
 		{"暂时连不上", func(_ *testing.T, f *portableFixture) { f.newStatus.Store(http.StatusServiceUnavailable) }, false, "状态码 503"},
+		{"没能存进磁盘", func(t *testing.T, f *portableFixture) { t.Cleanup(storagetest.BlockSaves(t, f.layout.CookiesFile)) }, false, "保存认证 Cookie 失败"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newPortableFixture(t, "")
@@ -114,4 +119,48 @@ func TestStartupExplainsWhyLeftoverSessionIsNotUsed(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBackgroundStartupWaitsUntilSessionCanBeSaved(t *testing.T) {
+	layout := newLayout(t)
+	writePortableSession(t, layout.SessionFile)
+	unblock := storagetest.BlockSaves(t, layout.CookiesFile)
+	synctest.Test(t, func(t *testing.T) {
+		validate := validateEndpoint(t, func(string) int { return http.StatusOK })
+		serveTwitch(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/" {
+				http.SetCookie(w, &http.Cookie{Name: "unique_id", Value: "device", Path: "/"})
+				return
+			}
+			validate(w, r)
+		})
+		application, logger := newStartupApplication(t)
+		base, client, err := newSessionAuthState(layout, config.DefaultSettings(), logger)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := client.Close(); err != nil {
+				t.Error(err)
+			}
+		}()
+		state := &portableAuthState{State: base, sessionFile: layout.SessionFile, logger: logger}
+
+		start := time.Now()
+		time.AfterFunc(scheduler.DefaultErrorRetryDelay/2, func() {
+			if last := application.RuntimeState().LastError; !strings.Contains(last, "保存认证 Cookie 失败") {
+				t.Errorf("等待期间应记录没能保存的原因: %q", last)
+			}
+			unblock()
+		})
+		if err := waitForAuthentication(t.Context(), state.Validate, application, logger); err != nil {
+			t.Fatalf("恢复写入后应登录成功: %v", err)
+		}
+		if waited := time.Since(start); waited != scheduler.DefaultErrorRetryDelay {
+			t.Fatalf("应在下一次重试时登录成功: waited=%s", waited)
+		}
+		if savedLoginCookie(t, layout) != "new-token" {
+			t.Fatal("登录没有保存")
+		}
+	})
 }

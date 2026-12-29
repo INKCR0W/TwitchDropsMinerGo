@@ -205,8 +205,11 @@ func TestPortableAuthDoesNotSwitchAccountAfterFailedSave(t *testing.T) {
 	f.oldStatus.Store(http.StatusUnauthorized)
 	writePortableSession(t, f.layout.SessionFile)
 	unblock := storagetest.BlockSaves(t, f.layout.CookiesFile)
-	if err := f.state.Validate(t.Context()); !errors.Is(err, auth.ErrLoginRequired) {
-		t.Fatalf("Cookie 没有保存时不应算导入成功: %v", err)
+	if err := f.state.Validate(t.Context()); !errors.Is(err, auth.ErrLoginNotSaved) || errors.Is(err, auth.ErrLoginRequired) {
+		t.Fatalf("Cookie 没有保存时应报告可重试的错误: %v", err)
+	}
+	if userID := f.state.SavedUserID(); userID != 7 || f.state.Snapshot().UserID == 42 {
+		t.Fatalf("Cookie 没有保存时不应换账号: %d", userID)
 	}
 	unblock()
 	if err := f.state.Validate(t.Context()); err != nil {
