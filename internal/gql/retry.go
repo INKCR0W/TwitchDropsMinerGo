@@ -37,7 +37,7 @@ func (c *Client) send(ctx context.Context, body []byte) (httpclient.Response, er
 		if err != nil || response.StatusCode != http.StatusUnauthorized || reauthorized || c.onUnauthorized == nil {
 			return response, err
 		}
-		c.logger.Warn("GQL 请求被拒绝(401)，重新校验登录后重试")
+		c.logger.Warn("gql.unauthorized_retrying")
 		c.onUnauthorized()
 	}
 }

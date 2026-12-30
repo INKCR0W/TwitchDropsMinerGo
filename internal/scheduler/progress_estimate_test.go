@@ -76,7 +76,7 @@ func TestPushedProgressNeedsNoEstimate(t *testing.T) {
 				t.Fatalf("应只用推送的分钟: 真实 %d 补 %d", drop.RealCurrentMinutes, drop.ExtraCurrentMinutes)
 			}
 		}
-		if backend.logs.contains("查询 CurrentDrop 失败") {
+		if backend.logs.contains("scheduler.current_drop_query_failed") {
 			t.Fatalf("收到推送后不应再查询\n%s", backend.logs)
 		}
 	})

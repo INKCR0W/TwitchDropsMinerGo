@@ -3,9 +3,9 @@
 package secure
 
 import (
-	"fmt"
-
 	"golang.org/x/sys/windows"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 // fileAllAccessMask 对应 FILE_ALL_ACCESS。
@@ -14,15 +14,15 @@ const fileAllAccessMask windows.ACCESS_MASK = 0x1f01ff
 func HardenFile(path string) error {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
-		return fmt.Errorf("获取当前用户失败: %w", err)
+		return i18n.Error("secure.get_current_user_failed", "error", err)
 	}
 	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
 	if err != nil {
-		return fmt.Errorf("创建管理员 SID 失败: %w", err)
+		return i18n.Error("secure.create_admin_sid_failed", "error", err)
 	}
 	system, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
 	if err != nil {
-		return fmt.Errorf("创建 SYSTEM SID 失败: %w", err)
+		return i18n.Error("secure.create_system_sid_failed", "error", err)
 	}
 
 	entries := []windows.EXPLICIT_ACCESS{
@@ -32,7 +32,7 @@ func HardenFile(path string) error {
 	}
 	dacl, err := windows.ACLFromEntries(entries, nil)
 	if err != nil {
-		return fmt.Errorf("创建文件 ACL 失败: %w", err)
+		return i18n.Error("secure.create_acl_failed", "error", err)
 	}
 
 	if err := windows.SetNamedSecurityInfo(
@@ -44,7 +44,7 @@ func HardenFile(path string) error {
 		dacl,
 		nil,
 	); err != nil {
-		return fmt.Errorf("设置文件 ACL 失败: %w", err)
+		return i18n.Error("secure.set_acl_failed", "error", err)
 	}
 
 	return nil

@@ -2,9 +2,11 @@ package inventory
 
 import (
 	"fmt"
+	"strconv"
 	"time"
 
 	"twitchdropsminergo/internal/domain"
+	"twitchdropsminergo/internal/i18n"
 )
 
 // dropFields 是解析一个掉宝时读取的字段，名称只用于显示，没查到时留空
@@ -60,13 +62,13 @@ func parseDrop(data map[string]any, claimedBenefits map[string]time.Time) (domai
 		RequiredMinutes:     int(requiredMinutes),
 	}
 	if spec.ID == "" {
-		return domain.TimedDropSpec{}, fmt.Errorf("drop id 不能为空")
+		return domain.TimedDropSpec{}, i18n.Error("inventory.drop_id_empty")
 	}
 	if spec.StartsAt.IsZero() || spec.EndsAt.IsZero() {
-		return domain.TimedDropSpec{}, fmt.Errorf("drop %q 缺少开始或结束时间", spec.ID)
+		return domain.TimedDropSpec{}, i18n.Error("inventory.drop_time_missing", "drop_id", strconv.Quote(spec.ID))
 	}
 	if !hasRequiredMinutes {
-		return domain.TimedDropSpec{}, fmt.Errorf("drop %q 缺少 requiredMinutesWatched 字段", spec.ID)
+		return domain.TimedDropSpec{}, i18n.Error("inventory.drop_required_minutes_missing", "drop_id", strconv.Quote(spec.ID))
 	}
 
 	return spec, nil

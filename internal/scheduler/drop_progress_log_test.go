@@ -56,7 +56,7 @@ func TestApplyDropProgressAnnouncesNearestTierRegardlessOfReportedDrop(t *testin
 	scheduler.applyDropProgress(now, &channel, "drop-b", 3)
 
 	output := logs.String()
-	if got := strings.Count(output, "开始挂新掉落"); got != 1 {
+	if got := strings.Count(output, "scheduler.drop_started"); got != 1 {
 		t.Fatalf("同一档位只应宣布一次, 实际 %d:\n%s", got, output)
 	}
 	if !strings.Contains(output, "drop=Facemask") {
@@ -84,7 +84,7 @@ func TestProgressAnnouncementsPersistAcrossInventoryReload(t *testing.T) {
 	scheduler.mu.Unlock()
 	scheduler.applyDropProgress(now, &channel, "drop-a", 2)
 
-	if got := strings.Count(logs.String(), "开始挂新掉落"); got != 1 {
+	if got := strings.Count(logs.String(), "scheduler.drop_started"); got != 1 {
 		t.Fatalf("未切频道时 reload 不应重复宣布同一 drop, 实际 %d:\n%s", got, logs.String())
 	}
 }
@@ -105,7 +105,7 @@ func TestProgressAnnouncementsResetOnChannelSwitch(t *testing.T) {
 	scheduler.watch(10)
 	scheduler.applyDropProgress(now, &channel, "drop-a", 2)
 
-	if got := strings.Count(logs.String(), "开始挂新掉落"); got != 2 {
+	if got := strings.Count(logs.String(), "scheduler.drop_started"); got != 2 {
 		t.Fatalf("切换频道后同一 drop 应重新宣布一次, 实际 %d:\n%s", got, logs.String())
 	}
 }
@@ -130,11 +130,5 @@ func TestEstimateMinuteLogsOverviewOnly(t *testing.T) {
 		t.Fatalf("应补一分钟，实际 %d", minutes)
 	}
 
-	output := logs.String()
-	if !strings.Contains(output, "开始挂新掉落") {
-		t.Fatalf("缺少概览日志:\n%s", output)
-	}
-	if strings.Contains(output, "挂机进度") {
-		t.Fatalf("本地兜底不应再打每分钟挂机进度:\n%s", output)
-	}
+	assertLogMessages(t, logs, "scheduler.drop_started")
 }

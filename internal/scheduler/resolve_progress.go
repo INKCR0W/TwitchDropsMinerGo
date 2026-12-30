@@ -2,12 +2,12 @@ package scheduler
 
 import (
 	"context"
-	"fmt"
 	"strconv"
 	"time"
 
 	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/gql"
+	"twitchdropsminergo/internal/i18n"
 )
 
 // twitchReportTimeout 是等推送的时长，看了这么久没有收到进度就去查询
@@ -33,7 +33,7 @@ func (s *Scheduler) settleRound(ctx context.Context, channel domain.Channel, pla
 
 	err := s.pollProgress(ctx, channel)
 	if err != nil {
-		s.logger.Warn("查询 CurrentDrop 失败", "channel_id", channel.ID, "error", err)
+		s.logger.Warn("scheduler.current_drop_query_failed", "channel_id", channel.ID, "error", err)
 	}
 	if s.refreshWhenChannelExhausted(channel) {
 		return
@@ -83,7 +83,7 @@ func (s *Scheduler) refreshWhenChannelExhausted(channel domain.Channel) bool {
 		return false
 	}
 
-	s.logger.Info("当前频道已无可推进的活动，刷新 inventory", watchingLogAttrs(channel)...)
+	s.logger.Info("scheduler.channel_exhausted", watchingLogAttrs(channel)...)
 	s.requestStep(StateInventoryFetch)
 	return true
 }
@@ -100,7 +100,7 @@ func (s *Scheduler) pollProgress(ctx context.Context, channel domain.Channel) er
 
 	attrs := []any{"drop_id", dropID, "current_minutes", currentMinutes}
 	attrs = append(attrs, s.watchProgressAttrs(dropID)...)
-	s.logger.Info("轮询到掉宝进度", attrs...)
+	s.logger.Info("scheduler.drop_progress_polled", attrs...)
 	return nil
 }
 
@@ -110,7 +110,7 @@ func (s *Scheduler) fetchCurrentDrop(ctx context.Context, channelID int64) (stri
 		"channelID": strconv.FormatInt(channelID, 10),
 	})
 	if err != nil {
-		return "", 0, fmt.Errorf("构造 CurrentDrop 请求失败: %w", err)
+		return "", 0, i18n.Error("scheduler.current_drop_request_build_failed", "error", err)
 	}
 
 	// 查询会占用心跳循环或 PubSub 事件处理，超过一个心跳间隔就放弃

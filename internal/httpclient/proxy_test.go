@@ -124,10 +124,15 @@ func TestNewRejectsInvalidProxyBeforeCookieIO(t *testing.T) {
 			t.Fatal("New error leaked proxy credentials")
 		}
 		var urlErr *url.Error
-		if errors.As(err, &urlErr) || errors.Unwrap(err) != nil {
+		if errors.As(err, &urlErr) || wrapsError(err) {
 			t.Fatal("New retained unsafe parse cause")
 		}
 	}
+}
+
+func wrapsError(err error) bool {
+	joined, ok := err.(interface{ Unwrap() []error })
+	return errors.Unwrap(err) != nil || ok && len(joined.Unwrap()) > 0
 }
 
 func TestNewEmptyProxyInheritsDefaultProxy(t *testing.T) {

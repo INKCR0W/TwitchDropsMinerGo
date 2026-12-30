@@ -2,28 +2,28 @@ package scheduler
 
 import (
 	"context"
-	"fmt"
 
+	"twitchdropsminergo/internal/i18n"
 	"twitchdropsminergo/internal/inventory"
 )
 
 func (s *Scheduler) handleInventoryFetch(ctx context.Context) (State, error) {
-	s.logger.Info("开始刷新 inventory")
+	s.logger.Info("scheduler.inventory_refresh_started")
 
 	s.syncRewardProgressToRefresher()
 	s.pruneObservedProgress()
 	if err := s.pubsub.Start(ctx); err != nil {
-		return noStep, fmt.Errorf("启动 PubSub 失败: %w", err)
+		return noStep, i18n.Error("scheduler.pubsub_start_failed", "error", err)
 	}
-	s.logger.Info("PubSub 已启动，开始校验认证并拉取 inventory")
+	s.logger.Info("scheduler.pubsub_started")
 
 	options := inventory.RefreshOptions{EnableBadgesEmotes: s.settingsCopy().EnableBadgesEmotes}
 	snapshot, err := s.refresher.Refresh(ctx, options)
 	if err != nil {
-		return noStep, fmt.Errorf("刷新 inventory 失败: %w", err)
+		return noStep, i18n.Error("scheduler.inventory_refresh_failed", "error", err)
 	}
 	s.logger.Info(
-		"inventory 刷新完成",
+		"scheduler.inventory_refreshed",
 		"campaign_count", len(snapshot.Campaigns),
 		"drop_count", len(snapshot.Drops),
 		"maintenance_trigger_count", len(snapshot.MaintenanceTriggers),
@@ -53,9 +53,9 @@ func (s *Scheduler) handleInventoryFetch(ctx context.Context) (State, error) {
 	s.mu.Unlock()
 
 	if err := s.ensureUserTopics(); err != nil {
-		return noStep, fmt.Errorf("订阅用户 PubSub topic 失败: %w", err)
+		return noStep, i18n.Error("scheduler.user_topics_subscribe_failed", "error", err)
 	}
-	s.logger.Info("inventory 已装载，准备进入游戏筛选阶段")
+	s.logger.Info("scheduler.inventory_loaded")
 	s.restartMaintenance(ctx, snapshot.MaintenanceTriggers)
 	if needsRetry {
 		s.requestStepAfter(StateInventoryFetch, s.errorRetryDelay)
@@ -70,10 +70,10 @@ func (s *Scheduler) syncRewardProgressToRefresher() {
 	now := s.nowUTC()
 	removed, err := s.rewardProgress.PruneExpired(now, s.rewardPruneGrace)
 	if err != nil && s.rewardSaveWarning.allow(now) {
-		s.logger.Warn("保存 reward campaign 进度失败，稍后重试", "error", err)
+		s.logger.Warn("scheduler.reward_store_save_retry", "error", err)
 	}
 	if removed > 0 {
-		s.logger.Info("已清理过期 reward campaign 完成状态", "removed_count", removed)
+		s.logger.Info("scheduler.expired_reward_completions_removed", "removed_count", removed)
 	}
 	aware, ok := s.refresher.(rewardProgressAwareRefresher)
 	if !ok {
@@ -84,11 +84,11 @@ func (s *Scheduler) syncRewardProgressToRefresher() {
 
 func (s *Scheduler) handleGamesUpdate(ctx context.Context) State {
 	ready := s.readyDrops(s.nowUTC())
-	s.logger.Info("开始处理游戏筛选阶段", "ready_drop_count", len(ready), "claim_timeout", s.mutationTimeout.String())
+	s.logger.Info("scheduler.game_selection_started", "ready_drop_count", len(ready), "claim_timeout", s.mutationTimeout.String())
 
 	claimResult := s.claimReadyDrops(ctx, ready)
 	s.logger.Info(
-		"待认领掉宝处理完成",
+		"scheduler.ready_drops_processed",
 		"ready_drop_count", claimResult.Total,
 		"claimed_count", claimResult.Claimed,
 		"failed_count", claimResult.Failed,
@@ -100,7 +100,7 @@ func (s *Scheduler) handleGamesUpdate(ctx context.Context) State {
 	s.wantedGames = wantedGames
 	s.mu.Unlock()
 	s.logWantedGamesUpdate(previousWantedGames, wantedGames)
-	s.logger.Info("游戏筛选完成", "wanted_game_count", len(wantedGames))
+	s.logger.Info("scheduler.games_selected", "wanted_game_count", len(wantedGames))
 
 	s.restartWatching()
 	return stepAfter(StateGamesUpdate)

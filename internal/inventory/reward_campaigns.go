@@ -3,11 +3,13 @@ package inventory
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/gql"
+	"twitchdropsminergo/internal/i18n"
 )
 
 const rewardCampaignIDPrefix = "reward:"
@@ -34,11 +36,11 @@ func rewardCampaignToDropCampaign(data map[string]any, now time.Time, currentMin
 
 	campaignID := stringValue(data, "id")
 	if campaignID == "" {
-		return nil, false, fmt.Errorf("reward campaign id 不能为空")
+		return nil, false, i18n.Error("inventory.reward_campaign_id_empty")
 	}
 	campaignName := stringValue(data, "name")
 	if campaignName == "" {
-		return nil, false, fmt.Errorf("reward campaign %q name 不能为空", campaignID)
+		return nil, false, i18n.Error("inventory.reward_campaign_name_empty", "campaign_id", strconv.Quote(campaignID))
 	}
 
 	game, err := mapFromMap(data, "game")
@@ -63,10 +65,10 @@ func rewardCampaignToDropCampaign(data map[string]any, now time.Time, currentMin
 	startsAt := stringValue(data, "startsAt")
 	endsAt := firstNonEmpty(stringValue(reward, "earnableUntil"), stringValue(data, "endsAt"))
 	if startsAt == "" || endsAt == "" {
-		return nil, false, fmt.Errorf("reward campaign %q 缺少开始或结束时间", campaignID)
+		return nil, false, i18n.Error("inventory.reward_campaign_time_missing", "campaign_id", strconv.Quote(campaignID))
 	}
 	if parseRewardTime(startsAt).IsZero() || parseRewardTime(endsAt).IsZero() {
-		return nil, false, fmt.Errorf("reward campaign %q 时间格式无效", campaignID)
+		return nil, false, i18n.Error("inventory.reward_campaign_time_invalid", "campaign_id", strconv.Quote(campaignID))
 	}
 
 	unlockRequirements := optionalMap(data["unlockRequirements"])
@@ -170,7 +172,7 @@ func (r *Refresher) convertRewardCampaigns(campaigns []map[string]any, now time.
 
 		converted, ok, err := rewardCampaignToDropCampaign(campaign, now, rewardProgressMinutes[campaignID])
 		if err != nil {
-			r.logger.Warn("跳过无法解析的 reward campaign", "campaign_id", stringValue(campaign, "id"), "error", err)
+			r.logger.Warn("inventory.reward_campaign_skipped", "campaign_id", stringValue(campaign, "id"), "error", err)
 			continue
 		}
 		if !ok {

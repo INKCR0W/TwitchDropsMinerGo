@@ -16,13 +16,14 @@ import (
 	"twitchdropsminergo/internal/auth"
 	"twitchdropsminergo/internal/browserlogin"
 	"twitchdropsminergo/internal/config"
+	"twitchdropsminergo/internal/i18n"
 	"twitchdropsminergo/internal/runtime"
 )
 
 const maxManualCallbackBytes = 8 * 1024
 
 // errInputInterrupted 表示用户在关闭回显的终端按了 Ctrl+C，此时不会产生信号，ctx 也不会取消
-var errInputInterrupted = errors.New("用户中断了输入")
+var errInputInterrupted = i18n.Error("cli.input_interrupted")
 
 func isInterrupted(ctx context.Context, err error) bool {
 	return ctx.Err() != nil || errors.Is(err, errInputInterrupted)
@@ -31,12 +32,12 @@ func isInterrupted(ctx context.Context, err error) bool {
 func runBrowserLogin(ctx context.Context, layout runtime.Layout, settings config.Settings, logger *slog.Logger, input io.Reader, output io.Writer) int {
 	state, client, err := newAuthState(layout, settings, logger)
 	if err != nil {
-		logger.Error("初始化登录客户端失败", "error", err)
+		logger.Error("cli.init_login_client_failed", "error", err)
 		return 1
 	}
 	defer func() {
 		if err := client.Close(); err != nil {
-			logger.Warn("关闭登录客户端失败", "error", err)
+			logger.Warn("cli.close_login_client_failed", "error", err)
 		}
 	}()
 	login := browserLogin{state: state, layout: layout, input: input, output: output}
@@ -47,9 +48,9 @@ func runBrowserLogin(ctx context.Context, layout runtime.Layout, settings config
 }
 
 func failLogin(ctx context.Context, logger *slog.Logger, err error) int {
-	message := "浏览器登录失败"
+	message := "cli.browser_login_failed"
 	if isInterrupted(ctx, err) {
-		message = "登录已中断，没有保存"
+		message = "cli.login_interrupted"
 	}
 	logger.Error(message, "error", err)
 	return 1
@@ -74,23 +75,23 @@ func (l browserLogin) run(ctx context.Context) error {
 	if err := l.save(ctx, token); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintln(l.output, "登录成功，Cookie 已保存"); err != nil {
-		return errors.New("输出登录结果失败")
+	if _, err := fmt.Fprintln(l.output, i18n.T("cli.login_succeeded")); err != nil {
+		return i18n.Error("cli.print_login_result_failed")
 	}
 	return nil
 }
 
 // checkConnection 在用户登录之前确认能连上 Twitch，避免登录完才发现结果用不了
 func (l browserLogin) checkConnection(ctx context.Context) error {
-	if _, err := fmt.Fprintln(l.output, "正在检查与 Twitch 的连接"); err != nil {
-		return errors.New("输出连接提示失败")
+	if _, err := fmt.Fprintln(l.output, i18n.T("cli.checking_connection")); err != nil {
+		return i18n.Error("cli.print_connection_prompt_failed")
 	}
 	err := l.state.CheckReachable(ctx)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if err != nil {
-		return fmt.Errorf("连不上 Twitch，请检查网络；需要代理时确认 %s 的 proxy 字段已正确填写，然后重新运行: %w", l.layout.SettingsFile, err)
+		return i18n.Error("cli.twitch_unreachable", "settings_file", l.layout.SettingsFile, "error", err)
 	}
 	return nil
 }
@@ -99,12 +100,12 @@ func (l browserLogin) authorize(ctx context.Context) (string, error) {
 	loginCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	return browserlogin.Login(loginCtx, func(ctx context.Context, address string) (string, error) {
-		if _, err := fmt.Fprintf(l.output, "在平时使用的浏览器中打开下面的地址，完成 Twitch 登录和二步验证：\n%s\n\n登录完成后，复制地址栏的完整地址，粘贴到这里并按回车（输入不会显示）：\n", address); err != nil {
-			return "", errors.New("输出授权提示失败")
+		if _, err := fmt.Fprintln(l.output, i18n.T("cli.authorize_prompt", "address", address)); err != nil {
+			return "", i18n.Error("cli.print_authorize_prompt_failed")
 		}
 		callback, err := readManualCallback(ctx, l.input)
 		if _, outputErr := fmt.Fprintln(l.output); outputErr != nil {
-			return "", errors.Join(err, errors.New("输出授权输入提示失败"))
+			return "", errors.Join(err, i18n.Error("cli.print_input_prompt_failed"))
 		}
 		return callback, err
 	})
@@ -127,10 +128,10 @@ func (l browserLogin) save(ctx context.Context, token string) error {
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
-			return fmt.Errorf("登录一直没能保存，请解决问题后重新登录: %w", err)
+			return i18n.Error("cli.login_save_gave_up", "error", err)
 		}
-		if _, outputErr := fmt.Fprintf(l.output, "登录已完成，但暂时没能保存，还会重试 %s，按 Ctrl+C 可以放弃: %v\n", remaining.Round(time.Second), err); outputErr != nil {
-			return errors.New("输出重试提示失败")
+		if _, outputErr := fmt.Fprintln(l.output, i18n.T("cli.login_save_retrying", "remaining", remaining.Round(time.Second), "error", err)); outputErr != nil {
+			return i18n.Error("cli.print_retry_prompt_failed")
 		}
 		select {
 		case <-time.After(retryDelay):
@@ -159,7 +160,7 @@ func ensureStartupLogin(ctx context.Context, canInteract bool, validate func(con
 		return ctx.Err()
 	}
 	if !errors.Is(err, auth.ErrLoginRequired) {
-		logger.Warn("启动时暂未完成认证校验，将继续重试", "error", err)
+		logger.Warn("cli.startup_auth_deferred", "error", err)
 		return nil
 	}
 	return login(ctx)
@@ -172,22 +173,22 @@ func readManualCallback(ctx context.Context, input io.Reader) (callback string, 
 	readLine := func() (string, error) {
 		line, err := bufio.NewReader(io.LimitReader(input, maxManualCallbackBytes+1)).ReadString('\n')
 		if len(line) > maxManualCallbackBytes {
-			return "", errors.New("授权结果地址过长")
+			return "", i18n.Error("cli.callback_too_long")
 		}
 		if err != nil && !errors.Is(err, io.EOF) {
-			return "", errors.New("读取授权结果失败")
+			return "", i18n.Error("cli.read_callback_failed")
 		}
 		return strings.TrimSpace(line), nil
 	}
 	if file, ok := input.(*os.File); ok && term.IsTerminal(int(file.Fd())) {
 		state, err := term.MakeRaw(int(file.Fd()))
 		if err != nil {
-			return "", errors.New("无法关闭终端输入回显")
+			return "", i18n.Error("cli.disable_echo_failed")
 		}
 		defer func() {
 			if err := term.Restore(int(file.Fd()), state); err != nil {
 				callback = ""
-				resultErr = errors.Join(resultErr, errors.New("恢复终端输入模式失败"))
+				resultErr = errors.Join(resultErr, i18n.Error("cli.restore_terminal_failed"))
 			}
 		}()
 		// 先关闭回显，再启动读取，取消时不会被读取协程重新改回终端模式
@@ -208,7 +209,7 @@ func readHiddenCallback(input io.Reader) (string, error) {
 		return "", errInputInterrupted
 	}
 	if err != nil {
-		return "", errors.New("读取授权结果失败")
+		return "", i18n.Error("cli.read_callback_failed")
 	}
 	return strings.TrimSpace(line), nil
 }

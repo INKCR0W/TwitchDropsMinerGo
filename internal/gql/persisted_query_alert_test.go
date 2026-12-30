@@ -40,7 +40,7 @@ func TestClientLogsPersistedQueryHashExpiredAfterRetry(t *testing.T) {
 	}
 
 	recorded := logs.String()
-	if !strings.Contains(recorded, "persisted query hash 已失效") {
+	if !strings.Contains(recorded, "gql.persisted_query_expired") {
 		t.Fatalf("缺少 hash 失效告警: %s", recorded)
 	}
 	if !strings.Contains(recorded, "operation=Inventory") {
@@ -81,7 +81,7 @@ func TestClientDoesNotLogHashExpiredWhenRetrySucceeds(t *testing.T) {
 	if attempts.Load() != 2 {
 		t.Fatalf("期望请求 2 次，实际为 %d", attempts.Load())
 	}
-	if strings.Contains(logs.String(), "persisted query hash 已失效") {
+	if strings.Contains(logs.String(), "gql.persisted_query_expired") {
 		t.Fatalf("重试成功时不应告警: %s", logs.String())
 	}
 }

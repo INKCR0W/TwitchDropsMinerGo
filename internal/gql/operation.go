@@ -3,6 +3,9 @@ package gql
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 type requiredValue struct {
@@ -14,7 +17,7 @@ func Required(name string) any {
 }
 
 func (r requiredValue) MarshalJSON() ([]byte, error) {
-	return nil, fmt.Errorf("变量 %q 尚未赋值", r.name)
+	return nil, i18n.Error("gql.variable_unset", "variable", strconv.Quote(r.name))
 }
 
 type Operation struct {
@@ -128,9 +131,9 @@ func mergeVariables(baseVars map[string]any, variables map[string]any) error {
 		case incomingIsMap && currentRequired:
 			baseVars[key] = cloneMap(incomingMap)
 		case incomingIsMap:
-			return fmt.Errorf("变量 %q 类型冲突：传入值是对象，但模板值不是对象", key)
+			return i18n.Error("gql.variable_unexpected_object", "variable", strconv.Quote(key))
 		case currentIsMap:
-			return fmt.Errorf("变量 %q 类型冲突：模板值是对象，但传入值不是对象", key)
+			return i18n.Error("gql.variable_expected_object", "variable", strconv.Quote(key))
 		default:
 			baseVars[key] = cloneValue(value)
 		}
@@ -144,7 +147,7 @@ func validateValue(path string, value any) error {
 	case nil:
 		return nil
 	case requiredValue:
-		return fmt.Errorf("%s 中缺少必填变量 %q", path, typed.name)
+		return i18n.Error("gql.required_variable_missing", "path", path, "variable", strconv.Quote(typed.name))
 	case map[string]any:
 		for key, nested := range typed {
 			if err := validateValue(path+"."+key, nested); err != nil {

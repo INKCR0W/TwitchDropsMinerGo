@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"fmt"
 	"io"
 	"log/slog"
 	"slices"
@@ -9,24 +8,25 @@ import (
 
 	"twitchdropsminergo/internal/config"
 	"twitchdropsminergo/internal/domain"
+	"twitchdropsminergo/internal/i18n"
 	"twitchdropsminergo/internal/pubsub"
 )
 
 func New(options Options) (*Scheduler, error) {
 	if options.Refresher == nil {
-		return nil, fmt.Errorf("scheduler inventory 刷新器不能为空")
+		return nil, i18n.Error("scheduler.refresher_required")
 	}
 	if options.Tracker == nil {
-		return nil, fmt.Errorf("scheduler watch 跟踪器不能为空")
+		return nil, i18n.Error("scheduler.tracker_required")
 	}
 	if options.PubSub == nil {
-		return nil, fmt.Errorf("scheduler PubSub 管理器不能为空")
+		return nil, i18n.Error("scheduler.pubsub_required")
 	}
 	if options.GQLClient == nil {
-		return nil, fmt.Errorf("scheduler GQL 客户端不能为空")
+		return nil, i18n.Error("scheduler.gql_client_required")
 	}
 	if options.AuthState == nil {
-		return nil, fmt.Errorf("scheduler 认证状态不能为空")
+		return nil, i18n.Error("scheduler.auth_state_required")
 	}
 
 	logger := options.Logger

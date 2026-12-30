@@ -4,12 +4,12 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"time"
 
 	"twitchdropsminergo/internal/domain"
+	"twitchdropsminergo/internal/i18n"
 	"twitchdropsminergo/internal/pubsub"
 )
 
@@ -83,7 +83,7 @@ func (s *Scheduler) channelSources() (map[int64]domain.Channel, []gameDirectory)
 
 	if len(aclChannels) == 0 && len(directories) == 0 {
 		s.logger.Info(
-			"当前没有可推进的活动匹配规划游戏",
+			"scheduler.no_campaign_for_wanted_games",
 			"wanted_game_count", len(wantedGames),
 			"wanted_games", formatGameNames(wantedGames),
 		)
@@ -101,7 +101,7 @@ func (s *Scheduler) queryACLChannels(ctx context.Context, channels map[int64]dom
 		found[channelID] = true
 	}
 	if err := s.tracker.SyncChannels(ctx, slices.Sorted(maps.Keys(channels))...); err != nil {
-		return fmt.Errorf("批量同步 ACL 频道失败: %w", err)
+		return i18n.Error("scheduler.acl_channels_sync_failed", "error", err)
 	}
 	return nil
 }
@@ -116,13 +116,13 @@ func (s *Scheduler) queryDirectories(ctx context.Context, directories []gameDire
 		startedAt := s.now()
 		results, err := s.fetchDirectories(ctx, batch)
 		if err != nil {
-			failures = append(failures, fmt.Errorf("%d 个频道目录没有查到: %w", len(directories), err))
+			failures = append(failures, i18n.Error("scheduler.directories_not_queried", "count", len(directories), "error", err))
 			break
 		}
 		for index, result := range results {
 			channels, skippedAny, err := parseDirectory(result, batch[index].dropsEnabled)
 			if err != nil {
-				failures = append(failures, fmt.Errorf("查询 %s 的频道目录失败: %w", gameName(batch[index].game), err))
+				failures = append(failures, i18n.Error("scheduler.directory_query_failed", "game", gameName(batch[index].game), "error", err))
 				continue
 			}
 			skipped = skipped || skippedAny
@@ -143,7 +143,7 @@ func (s *Scheduler) keepWatchingChannel(ctx context.Context, found map[int64]boo
 		return
 	}
 	if err := s.tracker.SyncChannels(ctx, watching.ID); err != nil {
-		s.logger.Warn("没有查到当前频道是否仍在播", "channel_id", watching.ID, "channel_login", watching.Login, "error", err)
+		s.logger.Warn("scheduler.watching_channel_check_failed", "channel_id", watching.ID, "channel_login", watching.Login, "error", err)
 		return
 	}
 	refreshed, _ := s.tracker.Channel(watching.ID)
@@ -179,7 +179,7 @@ func (s *Scheduler) subscribeChannels(channels []domain.Channel) error {
 		topics = append(topics, streamState, streamUpdate)
 	}
 	if err := s.pubsub.AddTopics(topics...); err != nil {
-		return fmt.Errorf("订阅频道 PubSub topic 失败: %w", err)
+		return i18n.Error("scheduler.channel_topics_subscribe_failed", "error", err)
 	}
 	return nil
 }

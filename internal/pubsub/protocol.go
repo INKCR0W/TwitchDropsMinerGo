@@ -4,9 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"fmt"
 	"sort"
 	"time"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 const (
@@ -117,7 +118,7 @@ func generateNonce() (string, error) {
 
 	random := make([]byte, defaultNonceLength)
 	if _, err := rand.Read(random); err != nil {
-		return "", fmt.Errorf("生成 PubSub nonce 失败: %w", err)
+		return "", i18n.Error("pubsub.generate_nonce_failed", "error", err)
 	}
 
 	nonce := make([]byte, defaultNonceLength)

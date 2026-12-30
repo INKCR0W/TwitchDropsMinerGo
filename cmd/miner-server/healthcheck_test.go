@@ -13,7 +13,7 @@ import (
 )
 
 func TestRunHealthcheckLoadsPrimaryOrBackup(t *testing.T) {
-	t.Parallel()
+	restoreLanguage(t)
 	healthy, err := storage.MarshalJSONFile(app.RuntimeState{Healthy: true, UpdatedAt: time.Now().UTC()})
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func TestHealthcheckState(t *testing.T) {
 }
 
 func TestRunHealthcheckMissingStateFile(t *testing.T) {
-	t.Parallel()
+	restoreLanguage(t)
 
 	if code := runHealthcheck(filepath.Join(t.TempDir(), "runtime")); code != 1 {
 		t.Fatalf("状态文件缺失应返回 1: %d", code)
@@ -107,7 +107,7 @@ func TestRunHealthcheckMissingStateFile(t *testing.T) {
 }
 
 func TestRunHealthcheckCorruptStateFile(t *testing.T) {
-	t.Parallel()
+	restoreLanguage(t)
 
 	runtimeDir := filepath.Join(t.TempDir(), "runtime")
 	layout, err := runtime.ResolveLayout(runtimeDir)

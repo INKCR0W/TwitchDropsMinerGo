@@ -2,10 +2,11 @@ package config
 
 import (
 	"bytes"
-	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
+	"twitchdropsminergo/internal/i18n"
 	"twitchdropsminergo/internal/secure"
 	"twitchdropsminergo/internal/storage"
 )
@@ -45,6 +46,7 @@ type FileStore struct {
 }
 
 type Settings struct {
+	Language           string       `json:"language"`
 	Proxy              string       `json:"proxy"`
 	Exclude            []string     `json:"exclude"`
 	Priority           []string     `json:"priority"`
@@ -59,6 +61,7 @@ type Settings struct {
 
 func DefaultSettings() Settings {
 	return Settings{
+		Language:                   i18n.Auto,
 		Exclude:                    []string{},
 		Priority:                   []string{},
 		ConnectionQuality:          1,
@@ -94,7 +97,8 @@ func (s Settings) Sanitized() Settings {
 }
 
 func (s Settings) IsZero() bool {
-	return s.Proxy == "" &&
+	return s.Language == "" &&
+		s.Proxy == "" &&
 		len(s.Exclude) == 0 &&
 		len(s.Priority) == 0 &&
 		s.ConnectionQuality == 0 &&
@@ -113,9 +117,9 @@ func Load(path string) (Settings, error) {
 	settings, err := storage.LoadUserFile(path, DefaultSettings())
 	if err != nil {
 		if backup := BackupBeside(path); backup != "" {
-			return Settings{}, fmt.Errorf("读取配置文件失败: %w（旁边有备份 %q，程序不会使用它）", err, backup)
+			return Settings{}, i18n.Error("config.read_failed_beside_backup", "error", err, "backup", strconv.Quote(backup))
 		}
-		return Settings{}, fmt.Errorf("读取配置文件失败: %w", err)
+		return Settings{}, i18n.Error("config.read_failed", "error", err)
 	}
 
 	if err := settings.Validate(); err != nil {
@@ -125,9 +129,20 @@ func Load(path string) (Settings, error) {
 	return settings, nil
 }
 
+// LoadLanguage 只读取语言设置，其他字段写错时仍能按用户的语言报告
+func LoadLanguage(path string) (string, error) {
+	settings, err := storage.LoadUserFile(path, struct {
+		Language string `json:"language"`
+	}{})
+	if err != nil {
+		return "", err
+	}
+	return parseLanguage(settings.Language)
+}
+
 func writeSettings(path string, settings Settings) error {
 	if err := storage.SaveUserFile(path, settings); err != nil {
-		return fmt.Errorf("写入配置文件失败: %w", err)
+		return i18n.Error("config.write_failed", "error", err)
 	}
 
 	_ = secure.HardenFile(path)
@@ -159,7 +174,7 @@ func EnsureFile(path string, settings Settings) (EnsureOutcome, error) {
 
 	want, err := storage.MarshalJSONFile(settings)
 	if err != nil {
-		return EnsureUnchanged, fmt.Errorf("序列化配置失败: %w", err)
+		return EnsureUnchanged, i18n.Error("config.encode_failed", "error", err)
 	}
 
 	current, err := os.ReadFile(path)
@@ -167,7 +182,7 @@ func EnsureFile(path string, settings Settings) (EnsureOutcome, error) {
 		return EnsureUnchanged, nil
 	}
 	if err != nil && !os.IsNotExist(err) {
-		return EnsureUnchanged, fmt.Errorf("读取配置文件失败: %w", err)
+		return EnsureUnchanged, i18n.Error("config.read_failed", "error", err)
 	}
 
 	existed := err == nil

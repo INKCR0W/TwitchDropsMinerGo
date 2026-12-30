@@ -1,9 +1,10 @@
 package runtime
 
 import (
-	"fmt"
 	"path/filepath"
 	"strconv"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 type ProgressFiles struct {
@@ -13,7 +14,7 @@ type ProgressFiles struct {
 
 func (l Layout) ProgressFilesForUser(userID int64) (ProgressFiles, error) {
 	if userID <= 0 {
-		return ProgressFiles{}, fmt.Errorf("进度存储需要已验证的用户 ID")
+		return ProgressFiles{}, i18n.Error("runtime.progress_requires_user")
 	}
 	accountDir := filepath.Join(l.StateDir, "accounts", strconv.FormatInt(userID, 10))
 	return ProgressFiles{

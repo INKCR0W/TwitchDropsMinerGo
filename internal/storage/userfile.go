@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
+	"strconv"
 	"unicode/utf8"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 // LoadUserFile 读取用户手写的文件，把内容叠加到默认值的独立 JSON 快照，文件不存在时返回默认值
@@ -23,11 +25,11 @@ func LoadUserFile[T any](path string, defaults T) (T, error) {
 		return value, nil
 	}
 	if err != nil {
-		return zero, fmt.Errorf("读取 JSON 文件失败: %w", err)
+		return zero, i18n.Error("storage.read_failed", "error", err)
 	}
 
 	if err := json.Unmarshal(data, &value); err != nil {
-		return zero, fmt.Errorf("解析 JSON 文件 %q 失败: %w", path, locateJSONError(data, err))
+		return zero, i18n.Error("storage.parse_failed", "path", strconv.Quote(path), "error", locateJSONError(data, err))
 	}
 	return value, nil
 }
@@ -54,5 +56,5 @@ func locateJSONError(data []byte, err error) error {
 	read := bytes.TrimRight(data[:offset], " \t\r\n")
 	line := bytes.Count(read, []byte("\n")) + 1
 	column := max(1, utf8.RuneCount(read[bytes.LastIndexByte(read, '\n')+1:]))
-	return fmt.Errorf("第 %d 行第 %d 列: %w", line, column, err)
+	return i18n.Error("storage.error_position", "line", line, "column", column, "error", err)
 }

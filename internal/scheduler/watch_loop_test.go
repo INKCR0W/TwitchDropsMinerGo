@@ -37,7 +37,7 @@ func TestWatchLogsChannelAndGameOnSwitch(t *testing.T) {
 	scheduler.watch(7)
 
 	output := logs.String()
-	if !strings.Contains(output, "切换观看频道") {
+	if !strings.Contains(output, "scheduler.watching_channel_changed") {
 		t.Fatalf("缺少切台日志: %q", output)
 	}
 	if !strings.Contains(output, "channel_login=rustlive") || !strings.Contains(output, "game=Rust") {

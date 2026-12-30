@@ -2,9 +2,10 @@ package scheduler
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"time"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 // pipeline 是调度步骤的执行顺序，一步成功后接着执行下一步
@@ -48,10 +49,10 @@ func (p pendingSteps) next(now time.Time) (step State, blockedUntil time.Time) {
 
 func (s *Scheduler) Run(ctx context.Context) error {
 	if s == nil {
-		return fmt.Errorf("scheduler 未初始化")
+		return i18n.Error("scheduler.not_initialized")
 	}
 	if ctx == nil {
-		return fmt.Errorf("scheduler 运行上下文不能为空")
+		return i18n.Error("scheduler.context_required")
 	}
 
 	watchCtx, cancelWatch := context.WithCancel(ctx)
@@ -65,10 +66,10 @@ func (s *Scheduler) Run(ctx context.Context) error {
 		s.signalWatch()
 		s.wg.Wait()
 		if err := s.pubsub.Stop(context.Background(), true); err != nil {
-			s.logger.Warn("停止 PubSub 失败", "error", err)
+			s.logger.Warn("scheduler.pubsub_stop_failed", "error", err)
 		}
 		if err := s.tracker.Close(context.Background()); err != nil {
-			s.logger.Warn("关闭 watch 跟踪器失败", "error", err)
+			s.logger.Warn("scheduler.tracker_close_failed", "error", err)
 		}
 	}()
 
@@ -155,7 +156,7 @@ func (s *Scheduler) enterStep(step State) {
 	s.mu.Unlock()
 
 	if previous != step {
-		s.logger.Info("调度状态切换", "from", previous, "to", step)
+		s.logger.Info("scheduler.state_changed", "from", previous, "to", step)
 	}
 }
 
@@ -181,7 +182,7 @@ func (s *Scheduler) requestStepAfter(step State, delay time.Duration) {
 // retryLater 把失败的步骤放回待办表，执行期间又收到的同一请求也一起推迟
 func (s *Scheduler) retryLater(step State, err error) {
 	s.logger.Warn(
-		"调度步骤失败，稍后重试",
+		"scheduler.step_failed",
 		"state", step,
 		"error", err,
 		"retry_delay", s.errorRetryDelay.String(),

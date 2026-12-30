@@ -2,14 +2,15 @@ package scheduler
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
 	"time"
 
 	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/gql"
+	"twitchdropsminergo/internal/i18n"
 	"twitchdropsminergo/internal/inventory"
 )
 
@@ -84,7 +85,7 @@ func (s *Scheduler) recordClaimOutcome(drop *domain.TimedDrop, outcome claimOutc
 	unclaimed := s.unclaimedDrops[drop.ID]
 	repeated := unclaimed.answer == outcome
 	if outcome.verdict == claimRejected {
-		unclaimed = unclaimed.failed(s.nowUTC(), fmt.Sprintf("Twitch 拒绝认领，status=%q", outcome.status))
+		unclaimed = unclaimed.failed(s.nowUTC(), i18n.T("scheduler.claim_rejected_status", "status", strconv.Quote(outcome.status)))
 	} else {
 		unclaimed = unclaimedDrop{}
 	}
@@ -137,11 +138,11 @@ func (s *Scheduler) logClaimOutcome(ctx context.Context, drop *domain.TimedDrop,
 
 	switch outcome.verdict {
 	case claimGranted:
-		logger.Info("认领掉宝成功")
+		logger.Info("scheduler.claim_succeeded")
 	case claimWithheld:
-		logger.Log(ctx, unclaimedLevel, "Twitch 未发放掉宝，关联或重新关联游戏账号后会自动重试领取", "link_url", campaign.LinkURL, "ends_at", campaign.EndsAt)
+		logger.Log(ctx, unclaimedLevel, "scheduler.claim_withheld", "link_url", campaign.LinkURL, "ends_at", campaign.EndsAt)
 	case claimRejected:
-		logger.Log(ctx, unclaimedLevel, "Twitch 拒绝认领掉宝", "status", outcome.status)
+		logger.Log(ctx, unclaimedLevel, "scheduler.claim_rejected", "status", outcome.status)
 	}
 }
 

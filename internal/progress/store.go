@@ -5,12 +5,12 @@
 package progress
 
 import (
-	"fmt"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"twitchdropsminergo/internal/i18n"
 	"twitchdropsminergo/internal/storage"
 )
 
@@ -36,12 +36,12 @@ type persisted struct {
 func NewFileStore(path string) (*FileStore, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return nil, fmt.Errorf("观看进度文件路径不能为空")
+		return nil, i18n.Error("progress.path_required")
 	}
 
 	data, quarantine, err := storage.LoadOrQuarantine(path, persisted{})
 	if err != nil {
-		return nil, fmt.Errorf("加载观看进度失败: %w", err)
+		return nil, i18n.Error("progress.load_failed", "error", err)
 	}
 	if data.Entries == nil {
 		data.Entries = make(map[string]Entry)
@@ -77,16 +77,16 @@ func (s *FileStore) Snapshot() []Entry {
 
 func (s *FileStore) Record(campaignID string, dropID string, minutesWatched int, expiresAt time.Time) error {
 	if s == nil {
-		return fmt.Errorf("观看进度存储未初始化")
+		return i18n.Error("progress.store_not_initialized")
 	}
 
 	campaignID = strings.TrimSpace(campaignID)
 	dropID = strings.TrimSpace(dropID)
 	if campaignID == "" || dropID == "" {
-		return fmt.Errorf("观看进度缺少 campaign 或 drop id")
+		return i18n.Error("progress.id_missing")
 	}
 	if expiresAt.IsZero() {
-		return fmt.Errorf("观看进度缺少到期时间")
+		return i18n.Error("progress.expiry_missing")
 	}
 
 	s.mu.Lock()
@@ -107,7 +107,7 @@ func (s *FileStore) Record(campaignID string, dropID string, minutesWatched int,
 
 func (s *FileStore) PruneExpired(now time.Time) (int, error) {
 	if s == nil {
-		return 0, fmt.Errorf("观看进度存储未初始化")
+		return 0, i18n.Error("progress.store_not_initialized")
 	}
 
 	s.mu.Lock()
@@ -136,7 +136,7 @@ func (s *FileStore) Flush() error {
 
 func (s *FileStore) flushLocked() error {
 	if err := s.file.Flush(s.data); err != nil {
-		return fmt.Errorf("保存观看进度失败: %w", err)
+		return i18n.Error("progress.save_failed", "error", err)
 	}
 	return nil
 }

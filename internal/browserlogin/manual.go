@@ -2,8 +2,9 @@ package browserlogin
 
 import (
 	"context"
-	"errors"
 	"strings"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 // Login 由调用方展示授权地址并接收完整回调，不访问浏览器配置或日常会话
@@ -12,7 +13,7 @@ func Login(ctx context.Context, receive func(context.Context, string) (string, e
 		return "", err
 	}
 	if receive == nil {
-		return "", errors.New("没有提供授权结果输入方式")
+		return "", i18n.Error("browserlogin.receiver_required")
 	}
 	address, state, err := loginURL()
 	if err != nil {
@@ -30,7 +31,7 @@ func Login(ctx context.Context, receive func(context.Context, string) (string, e
 		return "", err
 	}
 	if token == "" {
-		return "", errors.New("未找到有效授权结果，请复制登录完成后的完整地址")
+		return "", i18n.Error("browserlogin.result_not_found")
 	}
 	return token, nil
 }

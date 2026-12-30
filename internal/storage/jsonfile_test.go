@@ -61,7 +61,7 @@ func TestSaveJSONFileWarnsAfterDirectorySyncFailure(t *testing.T) {
 	if err := json.Unmarshal(lines[0], &record); err != nil {
 		t.Fatal(err)
 	}
-	if record["level"] != "WARN" || record["msg"] != "JSON 文件已替换，目录同步失败，断电持久性未确认" || record["path"] != path || record["directory"] != filepath.Dir(path) || record["error"] != syncErr.Error() {
+	if record["level"] != "WARN" || record["msg"] != "storage.sync_directory_failed" || record["path"] != path || record["directory"] != filepath.Dir(path) || record["error"] != syncErr.Error() {
 		t.Errorf("警告应说明发布状态、持久性和原始错误, got=%s", output.String())
 	}
 }

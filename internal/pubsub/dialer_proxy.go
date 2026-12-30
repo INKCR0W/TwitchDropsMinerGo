@@ -6,12 +6,12 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
-	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 var defaultProxyPorts = map[string]string{
@@ -43,7 +43,7 @@ func (d *gorillaDialer) openTunnel(ctx context.Context, conn net.Conn, proxy *ur
 		secured := tls.Client(conn, tlsConfig)
 		if err := secured.HandshakeContext(ctx); err != nil {
 			_ = conn.Close()
-			return nil, fmt.Errorf("与代理建立 TLS 连接失败: %w", err)
+			return nil, i18n.Error("pubsub.proxy_tls_failed", "error", err)
 		}
 		conn = secured
 	}
@@ -57,7 +57,7 @@ func (d *gorillaDialer) openTunnel(ctx context.Context, conn net.Conn, proxy *ur
 func requestTunnel(ctx context.Context, conn net.Conn, user *url.Userinfo, target string) error {
 	if deadline, ok := ctx.Deadline(); ok {
 		if err := conn.SetDeadline(deadline); err != nil {
-			return fmt.Errorf("设置代理应答时限失败: %w", err)
+			return i18n.Error("pubsub.set_proxy_deadline_failed", "error", err)
 		}
 	}
 
@@ -73,20 +73,20 @@ func requestTunnel(ctx context.Context, conn net.Conn, user *url.Userinfo, targe
 		request.Header.Set("Proxy-Authorization", "Basic "+credential)
 	}
 	if err := request.Write(conn); err != nil {
-		return fmt.Errorf("向代理发送请求失败: %w", err)
+		return i18n.Error("pubsub.write_proxy_request_failed", "error", err)
 	}
 
 	reader := bufio.NewReader(io.LimitReader(conn, http.DefaultMaxHeaderBytes))
 	response, err := http.ReadResponse(reader, request)
 	if err != nil {
-		return fmt.Errorf("读取代理应答失败: %w", err)
+		return i18n.Error("pubsub.read_proxy_response_failed", "error", err)
 	}
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("代理拒绝连接: HTTP %d", response.StatusCode)
+		return i18n.Error("pubsub.proxy_refused", "status", response.StatusCode)
 	}
 	// 客户端还没发送数据，服务器不会先发；留在 reader 里的内容不会进入隧道，不能忽略
 	if reader.Buffered() > 0 {
-		return errors.New("代理在应答后发送了多余数据")
+		return i18n.Error("pubsub.proxy_sent_extra_data")
 	}
 	return nil
 }

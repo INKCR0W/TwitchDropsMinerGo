@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 // RequestError 表示 Twitch 返回的错误，随它返回的 Response 仍带有查到的数据，能否使用由 IsMissing 或 IsIncomplete 判断
@@ -105,10 +107,10 @@ func describeErrors(responseErrors []ResponseError, retries int) string {
 	}
 	description := strings.Join(listed, "; ")
 	if len(responseErrors) > 1 {
-		description += fmt.Sprintf("，共 %d 处错误", len(responseErrors))
+		description = i18n.T("gql.errors_with_total", "errors", description, "total", len(responseErrors))
 	}
 	if retries > 0 {
-		description += fmt.Sprintf("，已重试 %d 次", retries)
+		description = i18n.T("gql.errors_with_retries", "errors", description, "retries", retries)
 	}
 	return description
 }

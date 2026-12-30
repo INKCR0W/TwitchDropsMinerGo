@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 // Quarantine 描述一次损坏文件隔离，Moved 是文件移走后的路径
@@ -23,7 +25,7 @@ func LoadOrQuarantine[T any](path string, defaults T) (T, *Quarantine, error) {
 
 	moved, quarantineErr := QuarantineCorrupt(path)
 	if quarantineErr != nil {
-		return value, nil, fmt.Errorf("隔离损坏的 JSON 文件失败，已移走 %q: %w", moved, errors.Join(quarantineErr, err))
+		return value, nil, i18n.Error("storage.quarantine_failed", "moved", fmt.Sprintf("%q", moved), "error", errors.Join(quarantineErr, err))
 	}
 	return defaults, &Quarantine{Path: path, Moved: moved, Cause: err}, nil
 }

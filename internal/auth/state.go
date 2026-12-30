@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/url"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"twitchdropsminergo/internal/httpclient"
+	"twitchdropsminergo/internal/i18n"
 )
 
 const (
@@ -57,7 +57,7 @@ type State struct {
 
 func New(options Options) (*State, error) {
 	if options.HTTPClient == nil {
-		return nil, fmt.Errorf("认证 HTTP 客户端不能为空")
+		return nil, i18n.Error("auth.http_client_required")
 	}
 
 	clientInfo := options.ClientInfo
@@ -65,14 +65,14 @@ func New(options Options) (*State, error) {
 		clientInfo = httpclient.AndroidAppClient
 	}
 	if strings.TrimSpace(clientInfo.ClientURL) == "" {
-		return nil, fmt.Errorf("认证客户端 URL 不能为空")
+		return nil, i18n.Error("auth.client_url_required")
 	}
 	clientURL, err := url.Parse(clientInfo.ClientURL)
 	if err != nil {
-		return nil, fmt.Errorf("解析认证客户端 URL 失败: %w", err)
+		return nil, i18n.Error("auth.parse_client_url_failed", "error", err)
 	}
 	if clientURL.Scheme == "" || clientURL.Host == "" {
-		return nil, fmt.Errorf("认证客户端 URL 必须包含协议和主机")
+		return nil, i18n.Error("auth.client_url_incomplete")
 	}
 
 	logger := options.Logger
@@ -114,7 +114,7 @@ func New(options Options) (*State, error) {
 
 func (s *State) Validate(ctx context.Context) error {
 	if s == nil {
-		return fmt.Errorf("认证状态未初始化")
+		return i18n.Error("auth.state_uninitialized")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -130,11 +130,11 @@ func (s *State) Validate(ctx context.Context) error {
 		sessionID, err := s.generateSession()
 		if err != nil {
 			s.mu.Unlock()
-			return fmt.Errorf("生成 session_id 失败: %w", err)
+			return i18n.Error("auth.generate_session_id_failed", "error", err)
 		}
 		if sessionID == "" {
 			s.mu.Unlock()
-			return fmt.Errorf("生成 session_id 失败: 结果为空")
+			return i18n.Error("auth.session_id_empty")
 		}
 		s.sessionID = sessionID
 	}

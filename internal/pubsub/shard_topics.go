@@ -2,8 +2,9 @@ package pubsub
 
 import (
 	"context"
-	"fmt"
 	"sort"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 func (s *shard) syncTopics(ctx context.Context, conn Connection) error {
@@ -61,7 +62,7 @@ func (s *shard) syncTopics(ctx context.Context, conn Connection) error {
 
 	accessToken := s.manager.accessToken()
 	if accessToken == "" {
-		return fmt.Errorf("PubSub access token 为空")
+		return i18n.Error("pubsub.access_token_empty")
 	}
 
 	for _, batch := range chunkStrings(removed, s.manager.listenBatchSize) {

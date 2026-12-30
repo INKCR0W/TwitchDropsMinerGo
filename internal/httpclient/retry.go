@@ -85,7 +85,7 @@ func (c *Client) logRetry(method string, rawURL string, attempt int, delay time.
 		attrs = append(attrs, "error", err)
 	}
 
-	c.logger.Warn("HTTP 请求失败，准备退避重试", attrs...)
+	c.logger.Warn("httpclient.request_failed_retrying", attrs...)
 }
 
 func sanitizeURL(rawURL string) string {

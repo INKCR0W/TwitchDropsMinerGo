@@ -3,19 +3,20 @@ package watch
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 func (t *Tracker) ProcessStreamState(ctx context.Context, channelID int64, message json.RawMessage) error {
 	if t == nil {
-		return fmt.Errorf("watch 跟踪器未初始化")
+		return i18n.Error("watch.tracker_not_initialized")
 	}
 
 	var parsed streamStateMessage
 	if err := json.Unmarshal(message, &parsed); err != nil {
-		return fmt.Errorf("解析 StreamState 消息失败: %w", err)
+		return i18n.Error("watch.parse_stream_state_failed", "error", err)
 	}
 
 	switch strings.TrimSpace(parsed.Type) {
@@ -32,10 +33,10 @@ func (t *Tracker) ProcessStreamState(ctx context.Context, channelID int64, messa
 
 func (t *Tracker) ProcessStreamUpdate(ctx context.Context, channelID int64, message json.RawMessage) error {
 	if t == nil {
-		return fmt.Errorf("watch 跟踪器未初始化")
+		return i18n.Error("watch.tracker_not_initialized")
 	}
 	if len(message) > 0 && !json.Valid(message) {
-		return fmt.Errorf("解析 StreamUpdate 消息失败: 无效 JSON")
+		return i18n.Error("watch.stream_update_invalid_json")
 	}
 
 	return t.recheckAfterEvent(channelID, false)

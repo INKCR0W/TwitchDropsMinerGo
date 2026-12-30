@@ -80,13 +80,13 @@ func TestLogWantedGamesUpdateReportsCurrentAndRemovedGames(t *testing.T) {
 	)
 
 	output := logs.String()
-	if !strings.Contains(output, "规划挂游戏列表已更新") {
+	if !strings.Contains(output, "scheduler.wanted_list_updated") {
 		t.Fatalf("缺少规划游戏列表日志: %q", output)
 	}
 	if !strings.Contains(output, "wanted_games=\"Apex Legends\"") {
 		t.Fatalf("规划游戏列表日志不匹配: %q", output)
 	}
-	if !strings.Contains(output, "游戏已移出规划列表") || !strings.Contains(output, "game=Rust") {
+	if !strings.Contains(output, "scheduler.game_unwanted") || !strings.Contains(output, "game=Rust") {
 		t.Fatalf("缺少移出规划列表日志: %q", output)
 	}
 }

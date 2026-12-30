@@ -3,13 +3,13 @@ package inventory
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"maps"
 	"slices"
 	"strconv"
 	"sync"
 
 	"twitchdropsminergo/internal/gql"
+	"twitchdropsminergo/internal/i18n"
 )
 
 // combineCampaigns 查询活动详情，与库存和列表合并，返回查全的活动和没查全的活动 ID
@@ -40,7 +40,7 @@ func (r *Refresher) combineCampaigns(ctx context.Context, userID int64, started 
 		startedPart, isStarted := started.parts[id]
 		merged, complete, err := mergeCampaign(startedPart, listed[id], details[id])
 		if err != nil {
-			return nil, nil, fmt.Errorf("合并活动数据失败: %w", err)
+			return nil, nil, i18n.Error("inventory.merge_campaigns_failed", "error", err)
 		}
 		switch {
 		case !complete, slices.Contains(startedPart.missing, progressField), !started.complete && !startedPart.hasProgress():
@@ -52,7 +52,7 @@ func (r *Refresher) combineCampaigns(ctx context.Context, userID int64, started 
 		}
 	}
 	if len(incomplete) > 0 || !started.complete {
-		r.logger.Warn("部分活动没有查全，沿用上次的数据，没有上次数据的先跳过", "campaigns", names, "inventory_complete", started.complete, "error", cause)
+		r.logger.Warn("inventory.campaigns_incomplete", "campaigns", names, "inventory_complete", started.complete, "error", cause)
 	}
 	return campaigns, incomplete, nil
 }
@@ -62,7 +62,7 @@ func (r *Refresher) fetchCampaignDetails(ctx context.Context, userID int64, list
 	ids := slices.Concat(listedIDs, startedIDs)
 	results, err := r.requestCampaignDetails(ctx, userID, ids)
 	if err != nil {
-		return nil, fmt.Errorf("请求 CampaignDetails 失败: %w", err)
+		return nil, i18n.Error("inventory.request_campaign_details_failed", "error", err)
 	}
 
 	details := make(map[string]campaignPart, len(ids))
@@ -75,7 +75,7 @@ func (r *Refresher) fetchCampaignDetails(ctx context.Context, userID int64, list
 		details[id] = newCampaignPart(detail, "user.dropCampaign", results[index].Err)
 	}
 	if len(listedIDs) > 0 && !slices.ContainsFunc(listedIDs, func(id string) bool { return details[id].data != nil }) {
-		return nil, fmt.Errorf("%d 个活动的详情都没有查到: %w", len(listedIDs), details[listedIDs[0]].err)
+		return nil, i18n.Error("inventory.no_campaign_details", "count", len(listedIDs), "error", details[listedIDs[0]].err)
 	}
 	return details, nil
 }
@@ -89,7 +89,7 @@ func (r *Refresher) requestCampaignDetails(ctx context.Context, userID int64, id
 			"dropID":       id,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("构造请求失败: %w", err)
+			return nil, i18n.Error("inventory.build_request_failed", "error", err)
 		}
 		operations = append(operations, operation)
 	}

@@ -105,18 +105,18 @@ func logPlanSkip(logger *slog.Logger, skip planSkip) {
 		if skip.linkURL != "" {
 			logger = logger.With("link_url", skip.linkURL)
 		}
-		logger.Warn("优先游戏没有挂：Twitch 显示还没关联游戏账号，请在 Twitch 的掉宝活动页关联，关联后会自动挂", "campaign", skip.campaign, "ends_at", skip.endsAt)
+		logger.Warn("scheduler.priority_game_skipped_unlinked", "campaign", skip.campaign, "ends_at", skip.endsAt)
 	case skipBadgesDisabled:
-		logger.Warn("优先游戏没有挂：活动含徽章或表情奖励，要挂请在 settings.json 把 enable_badges_emotes 改为 true 并重启", "campaign", skip.campaign, "ends_at", skip.endsAt)
+		logger.Warn("scheduler.priority_game_skipped_badges_disabled", "campaign", skip.campaign, "ends_at", skip.endsAt)
 	case skipExcluded:
-		logger.Warn("优先游戏没有挂：它同时在 exclude 里，要挂请在 settings.json 把它从 exclude 删掉并重启")
+		logger.Warn("scheduler.priority_game_skipped_excluded")
 	case skipTooLate:
-		logger.Info("优先游戏没有挂：剩余时间不够挂完任何掉宝，smart_balance 模式会跳过", "campaign", skip.campaign)
+		logger.Info("scheduler.priority_game_skipped_too_late", "campaign", skip.campaign)
 	case skipNotOpen:
-		logger.Info("优先游戏没有挂：掉宝还没开放，到时会自动挂", "campaign", skip.campaign, "starts_at", skip.opensAt)
+		logger.Info("scheduler.priority_game_skipped_not_open", "campaign", skip.campaign, "starts_at", skip.opensAt)
 	case skipNothingLeft:
-		logger.Info("优先游戏没有挂：现有活动里没有还能靠观看获得的掉宝，已挂完、等待领取、已截止或需要订阅")
+		logger.Info("scheduler.priority_game_skipped_nothing_left")
 	case skipNoCampaign:
-		logger.Info("优先游戏没有挂：现在没有查到可挂的活动，如果 Twitch 上有，请核对 priority 里的游戏名")
+		logger.Info("scheduler.priority_game_skipped_no_campaign")
 	}
 }

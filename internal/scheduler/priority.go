@@ -29,7 +29,7 @@ func (s *Scheduler) ActiveCampaign(channel *domain.Channel) *domain.DropsCampaig
 	}
 	cloned, err := cloneCampaign(active)
 	if err != nil {
-		s.logger.Warn("复制活动失败", "campaign_id", active.ID, "error", err)
+		s.logger.Warn("scheduler.campaign_copy_failed", "campaign_id", active.ID, "error", err)
 	}
 	return cloned
 }

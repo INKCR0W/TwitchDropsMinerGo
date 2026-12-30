@@ -114,7 +114,7 @@ func TestLoginStopsCheckingConnectionOnInterrupt(t *testing.T) {
 		if code := a.run(ctx, nil); code != 1 || time.Since(start) != stopAfter {
 			t.Fatalf("中断后应立即退出: code=%d waited=%s", code, time.Since(start))
 		}
-		if strings.Contains(a.logs.String(), "proxy") || !strings.Contains(a.logs.String(), "登录已中断") {
+		if strings.Contains(a.logs.String(), "proxy") || !strings.Contains(a.logs.String(), "cli.login_interrupted") {
 			t.Fatalf("应说明登录已中断，不提示检查代理: %s", a.logs.String())
 		}
 	})

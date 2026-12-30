@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
 	"twitchdropsminergo/internal/httpclient"
+	"twitchdropsminergo/internal/i18n"
 )
 
 func (s *shard) run(ctx context.Context) {
@@ -34,7 +34,7 @@ func (s *shard) run(ctx context.Context) {
 		conn, err := s.connect(ctx)
 		if err != nil {
 			if ctx.Err() == nil {
-				s.manager.logger.Warn("连接 PubSub 失败，准备重试", "shard", s.index, "error", err)
+				s.manager.logger.Warn("pubsub.connect_failed_retrying", "shard", s.index, "error", err)
 			}
 			if err := s.manager.sleep(ctx, backoff.Next()); err != nil {
 				s.finishRun()
@@ -48,7 +48,7 @@ func (s *shard) run(ctx context.Context) {
 		connectedAt := s.manager.now()
 		err = s.handleConnection(ctx, conn)
 		if err != nil && ctx.Err() == nil {
-			s.manager.logger.Warn("PubSub 连接断开，准备重连", "shard", s.index, "error", err)
+			s.manager.logger.Warn("pubsub.connection_lost_reconnecting", "shard", s.index, "error", err)
 		}
 
 		_ = conn.Close()
@@ -78,11 +78,11 @@ func (s *shard) run(ctx context.Context) {
 
 func (s *shard) connect(ctx context.Context) (Connection, error) {
 	if err := s.manager.auth.Validate(ctx); err != nil {
-		return nil, fmt.Errorf("验证认证失败: %w", err)
+		return nil, i18n.Error("pubsub.validate_auth_failed", "error", err)
 	}
 	headers, err := s.manager.buildHeaders(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("构造握手请求头失败: %w", err)
+		return nil, i18n.Error("pubsub.build_headers_failed", "error", err)
 	}
 	conn, _, err := s.manager.dialer.DialContext(ctx, s.manager.endpoint, headers)
 	return conn, err
@@ -124,7 +124,7 @@ func (s *shard) handleConnection(ctx context.Context, conn Connection) error {
 
 		now := s.manager.now()
 		if !pongDeadline.IsZero() && !now.Before(pongDeadline) {
-			return fmt.Errorf("等待 PONG 超时")
+			return i18n.Error("pubsub.pong_timeout")
 		}
 		if !now.Before(nextPing) {
 			if _, err := s.send(conn, outboundEnvelope{Type: "PING"}); err != nil {
@@ -151,7 +151,7 @@ func (s *shard) handleConnection(ctx context.Context, conn Connection) error {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				return fmt.Errorf("PubSub 读循环意外结束")
+				return i18n.Error("pubsub.read_loop_ended")
 			}
 			if result.err != nil {
 				return result.err
@@ -165,7 +165,7 @@ func (s *shard) handleConnection(ctx context.Context, conn Connection) error {
 				pongDeadline = time.Time{}
 			}
 			if reconnect {
-				return fmt.Errorf("服务器请求重连")
+				return i18n.Error("pubsub.reconnect_requested")
 			}
 		case <-timer.C:
 		}
@@ -195,7 +195,7 @@ func (s *shard) handleInbound(ctx context.Context, messageType int, payload []by
 
 	var envelope inboundEnvelope
 	if err := json.Unmarshal(payload, &envelope); err != nil {
-		s.manager.logger.Warn("跳过无法解析的 PubSub 消息", "shard", s.index, "error", err)
+		s.manager.logger.Warn("pubsub.message_undecodable", "shard", s.index, "error", err)
 		return false, false, nil
 	}
 
@@ -213,7 +213,7 @@ func (s *shard) handleInbound(ctx context.Context, messageType int, payload []by
 	case "RECONNECT":
 		return false, true, nil
 	default:
-		s.manager.logger.Warn("收到未知 PubSub 消息类型", "shard", s.index, "type", envelope.Type)
+		s.manager.logger.Warn("pubsub.unknown_message_type", "shard", s.index, "type", envelope.Type)
 	}
 
 	return false, false, nil
@@ -222,7 +222,7 @@ func (s *shard) handleInbound(ctx context.Context, messageType int, payload []by
 func (s *shard) dispatchMessage(ctx context.Context, payload json.RawMessage) error {
 	var message inboundMessage
 	if err := json.Unmarshal(payload, &message); err != nil {
-		return fmt.Errorf("解析 PubSub 事件失败: %w", err)
+		return i18n.Error("pubsub.decode_event_failed", "error", err)
 	}
 
 	topic, ok := s.lookupTopic(message.Topic)
@@ -234,7 +234,7 @@ func (s *shard) dispatchMessage(ctx context.Context, payload json.RawMessage) er
 	if !json.Valid(raw) {
 		quoted, err := json.Marshal(message.Message)
 		if err != nil {
-			return fmt.Errorf("编码 PubSub 字符串消息失败: %w", err)
+			return i18n.Error("pubsub.encode_message_failed", "error", err)
 		}
 		raw = quoted
 	}
@@ -253,7 +253,7 @@ func (s *shard) dispatchMessage(ctx context.Context, payload json.RawMessage) er
 	case <-ctx.Done():
 		return ctx.Err()
 	default:
-		s.manager.logger.Warn("PubSub 事件队列已满，丢弃事件", "shard", s.index, "topic", topic.Key())
+		s.manager.logger.Warn("pubsub.event_queue_full", "shard", s.index, "topic", topic.Key())
 	}
 
 	return nil
@@ -261,7 +261,7 @@ func (s *shard) dispatchMessage(ctx context.Context, payload json.RawMessage) er
 
 func (s *shard) send(conn Connection, envelope outboundEnvelope) (string, error) {
 	if conn == nil {
-		return "", fmt.Errorf("PubSub 连接不存在")
+		return "", i18n.Error("pubsub.connection_missing")
 	}
 	nonce := ""
 	if envelope.Type != "PING" {

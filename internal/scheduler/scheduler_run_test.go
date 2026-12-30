@@ -113,7 +113,7 @@ func TestChannelOnlineBeforeIdleIsWatched(t *testing.T) {
 				var scheduler *Scheduler
 				backend := &pipelineBackend{refreshOutage: outage{from: time.Minute, to: time.Hour}}
 				inserted := false
-				backend.logger = slog.New(&logHook{Handler: slog.NewTextHandler(io.Discard, nil), message: "当前没有可观看的频道", run: func() {
+				backend.logger = slog.New(&logHook{Handler: slog.NewTextHandler(io.Discard, nil), message: "scheduler.no_watchable_channel", run: func() {
 					inserted = true
 					if test.inBackoff {
 						scheduler.Reload()

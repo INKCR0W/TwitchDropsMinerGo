@@ -141,12 +141,12 @@ func TestRewardCompletionIsAnnouncedOnceAndSavedAfterRecovery(t *testing.T) {
 	}
 	assertAnnouncedOnce := func() {
 		t.Helper()
-		if got := strings.Count(logs.String(), "请到兑换页面领取"); got != 1 {
+		if got := strings.Count(logs.String(), "scheduler.reward_campaign_completed"); got != 1 {
 			t.Fatalf("兑换提示应出现且只出现一次，实际 %d 次:\n%s", got, logs)
 		}
 	}
 	assertAnnouncedOnce()
-	if !logs.contains("保存 reward campaign 完成状态失败") {
+	if !logs.contains("scheduler.reward_completion_save_retry") {
 		t.Fatalf("完成状态没写进磁盘时应另有警告:\n%s", logs)
 	}
 

@@ -1,13 +1,14 @@
 package pubsub
 
 import (
-	"fmt"
 	"sort"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 func (m *Manager) AddTopics(topics ...Topic) error {
 	if m == nil {
-		return fmt.Errorf("PubSub 管理器未初始化")
+		return i18n.Error("pubsub.manager_not_initialized")
 	}
 
 	filtered := uniqueTopics(topics)
@@ -63,7 +64,7 @@ func (m *Manager) AddTopics(topics ...Topic) error {
 		shard := newShard(m, len(m.shards))
 		if !shard.addTopic(topic, m.shardTopicLimit) {
 			m.mu.Unlock()
-			return fmt.Errorf("无法向新分片添加 topic %s", topic.Key())
+			return i18n.Error("pubsub.add_topic_failed", "topic", topic.Key())
 		}
 
 		m.shards = append(m.shards, shard)

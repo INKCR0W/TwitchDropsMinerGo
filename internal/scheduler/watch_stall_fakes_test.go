@@ -19,7 +19,7 @@ import (
 	"twitchdropsminergo/internal/inventory"
 )
 
-const channelStalledLog = "频道长时间无进度"
+const channelStalledLog = "scheduler.channel_stalled"
 
 var (
 	errNetwork = errors.New("网络不可用")
@@ -127,11 +127,11 @@ func (b *stallBackend) minutes(campaignID string) int {
 }
 
 func (b *stallBackend) switches() int {
-	return strings.Count(b.logs.String(), "切换观看频道")
+	return strings.Count(b.logs.String(), "scheduler.watching_channel_changed")
 }
 
 func (b *stallBackend) refreshes() int {
-	return strings.Count(b.logs.String(), "开始刷新 inventory")
+	return strings.Count(b.logs.String(), "scheduler.inventory_refresh_started")
 }
 
 func (b *stallBackend) Refresh(ctx context.Context, _ inventory.RefreshOptions) (inventory.Snapshot, error) {

@@ -101,7 +101,7 @@ func TestRefreshSkipsCampaignWithUnknownLinkState(t *testing.T) {
 	})
 
 	assertCompleteCampaigns(t, mustRefresh(t, refresher), "normal")
-	if !strings.Contains(logs.String(), "部分活动没有查全") || !strings.Contains(logs.String(), "campaigns=[broken]") {
+	if !strings.Contains(logs.String(), "inventory.campaigns_incomplete") || !strings.Contains(logs.String(), "campaigns=[broken]") {
 		t.Fatalf("跳过活动时应告警并带上活动名: %s", logs.String())
 	}
 }

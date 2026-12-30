@@ -66,7 +66,7 @@ func TestOnlyUserInterruptEndsLoginWithoutFailure(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			var logs bytes.Buffer
 			code := failLogin(t.Context(), slog.New(slog.NewTextHandler(&logs, nil)), test.err)
-			if code != 1 || strings.Contains(logs.String(), "登录已中断，没有保存") != test.interrupted {
+			if code != 1 || strings.Contains(logs.String(), "cli.login_interrupted") != test.interrupted {
 				t.Errorf("-login 的提示不符: code=%d logs=%s", code, logs.String())
 			}
 

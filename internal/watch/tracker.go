@@ -2,8 +2,6 @@ package watch
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"sync"
@@ -12,6 +10,7 @@ import (
 	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/gql"
 	"twitchdropsminergo/internal/httpclient"
+	"twitchdropsminergo/internal/i18n"
 )
 
 const (
@@ -20,9 +19,9 @@ const (
 )
 
 var (
-	ErrChannelNotTracked = errors.New("watch 频道未纳入跟踪")
+	ErrChannelNotTracked = i18n.Error("watch.channel_not_tracked")
 	// ErrPlaybackRefused 表示播放接口或视频服务器明确拒绝，不是网络问题
-	ErrPlaybackRefused = errors.New("频道拒绝播放")
+	ErrPlaybackRefused = i18n.Error("watch.playback_refused")
 )
 
 type GQLClient interface {
@@ -140,13 +139,13 @@ type streamStateMessage struct {
 
 func NewTracker(options Options) (*Tracker, error) {
 	if options.GQLClient == nil {
-		return nil, fmt.Errorf("watch GQL 客户端不能为空")
+		return nil, i18n.Error("watch.gql_client_required")
 	}
 	if options.HTTPClient == nil {
-		return nil, fmt.Errorf("watch HTTP 客户端不能为空")
+		return nil, i18n.Error("watch.http_client_required")
 	}
 	if options.AuthState == nil {
-		return nil, fmt.Errorf("watch 认证状态不能为空")
+		return nil, i18n.Error("watch.auth_state_required")
 	}
 
 	logger := options.Logger

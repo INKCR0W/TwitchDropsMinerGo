@@ -3,7 +3,6 @@ package pubsub
 import (
 	"context"
 	"crypto/tls"
-	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -13,6 +12,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"twitchdropsminergo/internal/config"
+	"twitchdropsminergo/internal/i18n"
 )
 
 type gorillaDialer struct {
@@ -27,7 +27,7 @@ type gorillaConnection struct {
 func newGorillaDialer(proxyURL string) (Dialer, error) {
 	proxy, err := config.ParseProxyURL(proxyURL)
 	if err != nil {
-		return nil, fmt.Errorf("解析 PubSub 代理地址失败: %w", err)
+		return nil, i18n.Error("pubsub.parse_proxy_failed", "error", err)
 	}
 
 	dialer := &gorillaDialer{dialer: *websocket.DefaultDialer, proxy: websocket.DefaultDialer.Proxy}
@@ -64,7 +64,7 @@ func (d *gorillaDialer) DialContext(ctx context.Context, endpoint string, header
 		dialer.NetDialContext = func(handshakeCtx context.Context, network, target string) (net.Conn, error) {
 			conn, err := connect(handshakeCtx, network, proxyAddress(proxy))
 			if err != nil {
-				return nil, fmt.Errorf("连接代理失败: %w", err)
+				return nil, i18n.Error("pubsub.connect_proxy_failed", "error", err)
 			}
 			return d.openTunnel(handshakeCtx, conn, proxy, target)
 		}

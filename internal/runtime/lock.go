@@ -1,13 +1,14 @@
 package runtime
 
 import (
-	"errors"
-	"fmt"
+	"strconv"
 
 	"github.com/gofrs/flock"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
-var ErrAlreadyRunning = errors.New("已有实例运行")
+var ErrAlreadyRunning = i18n.Error("runtime.already_running")
 
 type InstanceLock struct {
 	lock *flock.Flock
@@ -17,7 +18,7 @@ func AcquireInstanceLock(path string) (*InstanceLock, error) {
 	fileLock := flock.New(path)
 	locked, err := fileLock.TryLock()
 	if err != nil {
-		return nil, fmt.Errorf("获取锁 %q 失败: %w", path, err)
+		return nil, i18n.Error("runtime.acquire_lock_failed", "path", strconv.Quote(path), "error", err)
 	}
 	if !locked {
 		return nil, ErrAlreadyRunning
@@ -35,10 +36,10 @@ func (l *InstanceLock) Close() error {
 	closeErr := l.lock.Close()
 
 	if unlockErr != nil {
-		return fmt.Errorf("释放锁 %q 失败: %w", l.lock.Path(), unlockErr)
+		return i18n.Error("runtime.release_lock_failed", "path", strconv.Quote(l.lock.Path()), "error", unlockErr)
 	}
 	if closeErr != nil {
-		return fmt.Errorf("关闭锁文件 %q 失败: %w", l.lock.Path(), closeErr)
+		return i18n.Error("runtime.close_lock_failed", "path", strconv.Quote(l.lock.Path()), "error", closeErr)
 	}
 
 	return nil

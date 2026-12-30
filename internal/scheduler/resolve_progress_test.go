@@ -165,7 +165,7 @@ func TestQueriedMinutesAreLogged(t *testing.T) {
 
 	settleRounds(t, scheduler, channel, twitchReportTimeout)
 
-	if !logs.contains("轮询到掉宝进度") {
+	if !logs.contains("scheduler.drop_progress_polled") {
 		t.Fatalf("GQL 轮询取得权威进度后应输出进度日志, 实际: %s", logs.String())
 	}
 	if !logs.contains("current_minutes=12") {

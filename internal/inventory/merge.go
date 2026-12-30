@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 func mergeMaps(primary map[string]any, secondary map[string]any) (map[string]any, error) {
@@ -45,7 +47,7 @@ func mergeValues(primary any, secondary any) (any, error) {
 	}
 
 	if reflect.TypeOf(primary) != reflect.TypeOf(secondary) {
-		return nil, fmt.Errorf("合并数据类型不一致: %T vs %T", primary, secondary)
+		return nil, i18n.Error("inventory.merge_type_mismatch", "primary", fmt.Sprintf("%T", primary), "secondary", fmt.Sprintf("%T", secondary))
 	}
 
 	switch typed := primary.(type) {
@@ -94,12 +96,12 @@ func nestedValue(root any, path ...string) (any, error) {
 	for _, part := range path {
 		currentMap, ok := current.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("路径 %q 的父节点不是对象", strings.Join(path, "."))
+			return nil, i18n.Error("inventory.path_parent_not_object", "path", strconv.Quote(strings.Join(path, ".")))
 		}
 
 		value, exists := currentMap[part]
 		if !exists {
-			return nil, fmt.Errorf("缺少字段 %q", strings.Join(path, "."))
+			return nil, i18n.Error("inventory.field_missing", "field", strconv.Quote(strings.Join(path, ".")))
 		}
 		current = value
 	}
@@ -110,7 +112,7 @@ func nestedValue(root any, path ...string) (any, error) {
 func asMap(value any, label string) (map[string]any, error) {
 	mapValue, ok := value.(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("%s 不是对象", label)
+		return nil, i18n.Error("inventory.not_object", "field", label)
 	}
 	return mapValue, nil
 }
@@ -122,10 +124,10 @@ func asSlice(value any, label string) ([]any, error) {
 
 	reflectValue := reflect.ValueOf(value)
 	if !reflectValue.IsValid() {
-		return nil, fmt.Errorf("%s 不是数组", label)
+		return nil, i18n.Error("inventory.not_array", "field", label)
 	}
 	if reflectValue.Kind() != reflect.Slice && reflectValue.Kind() != reflect.Array {
-		return nil, fmt.Errorf("%s 不是数组", label)
+		return nil, i18n.Error("inventory.not_array", "field", label)
 	}
 
 	result := make([]any, reflectValue.Len())
@@ -146,7 +148,7 @@ func optionalMap(value any) map[string]any {
 func mapFromMap(source map[string]any, key string) (map[string]any, error) {
 	value, ok := source[key]
 	if !ok {
-		return nil, fmt.Errorf("缺少字段 %q", key)
+		return nil, i18n.Error("inventory.field_missing", "field", strconv.Quote(key))
 	}
 	return asMap(value, key)
 }

@@ -99,7 +99,7 @@ func (s *Scheduler) judgeStallLocked(channelID int64, now time.Time) {
 		record.stall = channelStall{at: now, repeated: repeated, playFailed: record.playFailed}
 	})
 	s.logger.Info(
-		"频道长时间无进度",
+		"scheduler.channel_stalled",
 		"channel_id", channelID,
 		"stall_minutes", int(s.stallTimeoutLocked().Minutes()),
 		"repeated", repeated,

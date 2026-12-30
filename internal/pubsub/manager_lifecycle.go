@@ -2,12 +2,13 @@ package pubsub
 
 import (
 	"context"
-	"fmt"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 func (m *Manager) Start(ctx context.Context) error {
 	if m == nil {
-		return fmt.Errorf("PubSub 管理器未初始化")
+		return i18n.Error("pubsub.manager_not_initialized")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -36,7 +37,7 @@ func (m *Manager) Start(ctx context.Context) error {
 
 func (m *Manager) WaitUntilConnected(ctx context.Context) error {
 	if m == nil {
-		return fmt.Errorf("PubSub 管理器未初始化")
+		return i18n.Error("pubsub.manager_not_initialized")
 	}
 	if ctx == nil {
 		ctx = context.Background()

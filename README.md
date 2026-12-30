@@ -1,5 +1,7 @@
 # TwitchDropsMinerGo
 
+简体中文 | [English](README.en.md)
+
 Twitch Drops 自动挂机，支持活动筛选、自动切台和领取。
 
 ## 快速开始
@@ -44,6 +46,7 @@ Linux 上容器默认以 root 运行，`runtime/` 里的配置和日志要用 `s
 
 | 字段 | 说明 |
 |---|---|
+| `language` | 终端提示和日志的语言：`zh-CN`、`en` 或 `auto`，默认 `auto`，跟随系统：中文系统和检测不到语言时（如 Docker 容器）用中文，其他用英文 |
 | `priority` | 优先游戏名，按列表排序 |
 | `exclude` | 排除的游戏 |
 | `priority_mode` | 挂哪些游戏、按什么顺序，见下方 |

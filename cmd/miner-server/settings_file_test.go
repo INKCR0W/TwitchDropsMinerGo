@@ -28,7 +28,7 @@ func TestRunExitsOnBrokenSettingsWithoutUsingBackup(t *testing.T) {
 
 	// 配置若被接受，登录会因连不上 Twitch 以退出码 1 结束
 	refuseTwitchConnections(t)
-	if code := run([]string{"-runtime-dir", directory, "-login"}); code != 4 {
+	if code := runCLI(t, []string{"-runtime-dir", directory, "-login"}); code != 4 {
 		t.Errorf("配置写错时应以退出码 4 结束, got=%d", code)
 	}
 	for name, content := range files {
@@ -52,7 +52,7 @@ func TestRunNormalizesSettingsAndKeepsUserBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if code := run([]string{"-runtime-dir", directory}); code != 1 {
+	if code := runCLI(t, []string{"-runtime-dir", directory}); code != 1 {
 		t.Fatalf("状态文件无法读取时应启动失败, got=%d", code)
 	}
 	if got, err := os.ReadFile(path); err != nil || string(got) == content || !strings.Contains(string(got), "New Game") {
@@ -66,7 +66,7 @@ func TestRunNormalizesSettingsAndKeepsUserBackup(t *testing.T) {
 func TestRunCreatesSettingsForLogin(t *testing.T) {
 	refuseTwitchConnections(t)
 	directory := t.TempDir()
-	if code := run([]string{"-runtime-dir", directory, "-login"}); code != 1 {
+	if code := runCLI(t, []string{"-runtime-dir", directory, "-login"}); code != 1 {
 		t.Errorf("应以失败退出, got=%d", code)
 	}
 	if got, err := os.ReadFile(filepath.Join(directory, "settings.json")); err != nil || !strings.Contains(string(got), `"proxy"`) {
@@ -86,7 +86,7 @@ func TestRunRefusesToStartOrLoginWhileServiceIsRunning(t *testing.T) {
 		}
 	}()
 	for _, args := range [][]string{nil, {"-login"}} {
-		if code := run(append([]string{"-runtime-dir", layout.RootDir}, args...)); code != 3 {
+		if code := runCLI(t, append([]string{"-runtime-dir", layout.RootDir}, args...)); code != 3 {
 			t.Errorf("已有服务运行时应拒绝启动: args=%v code=%d", args, code)
 		}
 	}

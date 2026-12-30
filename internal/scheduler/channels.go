@@ -6,6 +6,7 @@ import (
 
 	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/gql"
+	"twitchdropsminergo/internal/i18n"
 	"twitchdropsminergo/internal/pubsub"
 )
 
@@ -39,14 +40,14 @@ func (s *Scheduler) fetchDirectories(ctx context.Context, directories []gameDire
 			},
 		})
 		if err != nil {
-			return nil, fmt.Errorf("构造 GameDirectory 请求失败: %w", err)
+			return nil, i18n.Error("scheduler.directory_request_build_failed", "error", err)
 		}
 		operations = append(operations, operation)
 	}
 
 	results, err := s.gqlClient.DoBatch(ctx, operations)
 	if err != nil {
-		return nil, fmt.Errorf("批量请求 GameDirectory 失败: %w", err)
+		return nil, i18n.Error("scheduler.directory_request_failed", "error", err)
 	}
 	return results, nil
 }

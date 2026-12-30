@@ -2,16 +2,16 @@ package watch
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"time"
 
 	"twitchdropsminergo/internal/gql"
+	"twitchdropsminergo/internal/i18n"
 )
 
 func (t *Tracker) SyncChannels(ctx context.Context, channelIDs ...int64) error {
 	if t == nil {
-		return fmt.Errorf("watch 跟踪器未初始化")
+		return i18n.Error("watch.tracker_not_initialized")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -34,17 +34,17 @@ func (t *Tracker) SyncChannels(ctx context.Context, channelIDs ...int64) error {
 				"channel": spec.Login,
 			})
 			if err != nil {
-				return fmt.Errorf("构造 GetStreamInfo 请求失败: %w", err)
+				return i18n.Error("watch.build_stream_info_request_failed", "error", err)
 			}
 			operations = append(operations, operation)
 		}
 
 		results, err := t.gqlClient.DoBatch(ctx, operations)
 		if err != nil {
-			return fmt.Errorf("批量请求 GetStreamInfo 失败: %w", err)
+			return i18n.Error("watch.batch_stream_info_failed", "error", err)
 		}
 		if len(results) != len(operations) {
-			return fmt.Errorf("GetStreamInfo batch 响应数量不匹配: 请求 %d 个，响应 %d 个", len(operations), len(results))
+			return i18n.Error("watch.stream_info_count_mismatch", "requested", len(operations), "received", len(results))
 		}
 
 		pendingDrops := make([]channelSpec, 0, len(chunk))
@@ -69,12 +69,12 @@ func (t *Tracker) SyncChannels(ctx context.Context, channelIDs ...int64) error {
 	}
 
 	if len(fetched) == 0 {
-		return fmt.Errorf("%d 个频道的直播信息都没有查到: %w", len(specs), failures[specs[0].ID])
+		return i18n.Error("watch.no_stream_info", "count", len(specs), "error", failures[specs[0].ID])
 	}
 
 	for _, spec := range specs {
 		if err := failures[spec.ID]; err != nil {
-			t.logger.Warn("没有查到直播信息，保留频道原状态，稍后再查", "channel_id", spec.ID, "login", spec.Login, "error", err)
+			t.logger.Warn("watch.stream_info_unavailable", "channel_id", spec.ID, "login", spec.Login, "error", err)
 			t.update(spec.ID, func(tracked *trackedChannel) { t.startRecheckLocked(tracked, t.onlineDelay) })
 			continue
 		}
@@ -107,7 +107,7 @@ func (t *Tracker) recheckChannel(ctx context.Context, channelID int64, delay tim
 		fetched, err := t.fetchChannel(ctx, spec)
 		if err != nil {
 			if ctx.Err() == nil {
-				t.logger.Log(ctx, failureLevel, "检查频道上线失败，将继续重试", "channel_id", spec.ID, "login", spec.Login, "retry_in", t.onlineDelay.String(), "error", err)
+				t.logger.Log(ctx, failureLevel, "watch.online_check_failed", "channel_id", spec.ID, "login", spec.Login, "retry_in", t.onlineDelay.String(), "error", err)
 			}
 			failureLevel = slog.LevelDebug
 			delay = t.onlineDelay

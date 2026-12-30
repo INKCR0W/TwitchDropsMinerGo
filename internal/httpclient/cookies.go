@@ -1,7 +1,6 @@
 package httpclient
 
 import (
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -9,6 +8,8 @@ import (
 	"net/url"
 	"sync"
 	"time"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 type cookieKey struct {
@@ -45,7 +46,7 @@ type PersistentJar struct {
 func NewPersistentJar(path string, logger *slog.Logger) (*PersistentJar, error) {
 	jar, err := cookiejar.New(nil)
 	if err != nil {
-		return nil, fmt.Errorf("创建 Cookie Jar 失败: %w", err)
+		return nil, i18n.Error("httpclient.create_cookie_jar_failed", "error", err)
 	}
 
 	if logger == nil {

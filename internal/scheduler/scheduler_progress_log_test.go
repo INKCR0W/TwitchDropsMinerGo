@@ -51,15 +51,10 @@ func TestApplyDropProgressLogsOverviewWithoutPerMinuteLine(t *testing.T) {
 		t.Fatalf("applyDropProgress 应成功")
 	}
 
+	assertLogMessages(t, logs, "scheduler.drop_started")
 	output := logs.String()
-	if !strings.Contains(output, "开始挂新掉落") {
-		t.Fatalf("缺少概览日志:\n%s", output)
-	}
 	if !strings.Contains(output, "Facemask:12/30") {
 		t.Fatalf("概览缺 drops_detail:\n%s", output)
-	}
-	if strings.Contains(output, "挂机进度") {
-		t.Fatalf("不应再有每分钟挂机进度日志:\n%s", output)
 	}
 }
 
@@ -85,7 +80,7 @@ func TestApplyDropProgressLogsOverviewOncePerDrop(t *testing.T) {
 		t.Fatalf("第二次 applyDropProgress 应成功")
 	}
 
-	if got := strings.Count(logs.String(), "开始挂新掉落"); got != 1 {
+	if got := strings.Count(logs.String(), "scheduler.drop_started"); got != 1 {
 		t.Fatalf("同一 drop 概览应只记一次, 实际 %d:\n%s", got, logs.String())
 	}
 }
@@ -135,7 +130,7 @@ func TestApplyDropProgressLogsNewOverviewWhenDropChanges(t *testing.T) {
 	scheduler.applyDropProgress(now, &channel, "drop-a", 30)
 
 	output := logs.String()
-	if got := strings.Count(output, "开始挂新掉落"); got != 2 {
+	if got := strings.Count(output, "scheduler.drop_started"); got != 2 {
 		t.Fatalf("跨过一个档位应各记一条概览, 实际 %d:\n%s", got, output)
 	}
 	if !strings.Contains(output, "drop=Facemask") || !strings.Contains(output, "drop=Door") {
@@ -163,10 +158,8 @@ func TestProcessDropProgressLogsEnrichedUpdate(t *testing.T) {
 		RequiredProgressMin: 60,
 	}})
 
+	assertLogMessages(t, logs, "scheduler.drop_started", "scheduler.drop_progress_received")
 	output := logs.String()
-	if !strings.Contains(output, "收到掉宝进度更新") {
-		t.Fatalf("缺少 收到掉宝进度更新:\n%s", output)
-	}
 	for _, want := range []string{
 		"drop_id=drop-a",
 		"current_minutes=3",
@@ -180,8 +173,5 @@ func TestProcessDropProgressLogsEnrichedUpdate(t *testing.T) {
 		if !strings.Contains(output, want) {
 			t.Fatalf("收到掉宝进度更新 缺字段 %q:\n%s", want, output)
 		}
-	}
-	if strings.Contains(output, "挂机进度") {
-		t.Fatalf("不应有 挂机进度 日志:\n%s", output)
 	}
 }

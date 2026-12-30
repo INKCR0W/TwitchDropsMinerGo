@@ -7,6 +7,8 @@ import (
 	"os"
 
 	"golang.org/x/sys/windows"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 const fileAllAccessMask windows.ACCESS_MASK = 0x1f01ff
@@ -18,7 +20,7 @@ func openPrivateAppendFile(path string) (*os.File, error) {
 	}
 
 	if err := protectPrivateFile(path); err != nil {
-		fmt.Fprintf(os.Stderr, "警告: 日志文件权限加固失败，继续运行: %v\n", err)
+		fmt.Fprintln(os.Stderr, i18n.T("logging.harden_failed", "error", err))
 	}
 
 	return file, nil
@@ -27,16 +29,16 @@ func openPrivateAppendFile(path string) (*os.File, error) {
 func protectPrivateFile(path string) error {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
-		return fmt.Errorf("获取当前用户失败: %w", err)
+		return i18n.Error("logging.get_current_user_failed", "error", err)
 	}
 
 	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
 	if err != nil {
-		return fmt.Errorf("创建管理员 SID 失败: %w", err)
+		return i18n.Error("logging.create_admin_sid_failed", "error", err)
 	}
 	system, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
 	if err != nil {
-		return fmt.Errorf("创建 SYSTEM SID 失败: %w", err)
+		return i18n.Error("logging.create_system_sid_failed", "error", err)
 	}
 
 	entries := []windows.EXPLICIT_ACCESS{
@@ -46,7 +48,7 @@ func protectPrivateFile(path string) error {
 	}
 	dacl, err := windows.ACLFromEntries(entries, nil)
 	if err != nil {
-		return fmt.Errorf("创建日志文件 ACL 失败: %w", err)
+		return i18n.Error("logging.create_acl_failed", "error", err)
 	}
 
 	if err := windows.SetNamedSecurityInfo(
@@ -58,7 +60,7 @@ func protectPrivateFile(path string) error {
 		dacl,
 		nil,
 	); err != nil {
-		return fmt.Errorf("设置日志文件 ACL 失败: %w", err)
+		return i18n.Error("logging.set_acl_failed", "error", err)
 	}
 
 	return nil

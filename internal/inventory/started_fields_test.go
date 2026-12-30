@@ -74,7 +74,7 @@ func TestStartedCampaignIsSkippedWhenFieldCannotBeFilled(t *testing.T) {
 		})
 
 		assertCampaigns(t, mustRefresh(t, refresher), "reward:one", "reward:two")
-		if !strings.Contains(logs.String(), "部分活动没有查全") || !strings.Contains(logs.String(), "campaigns=[campaign-1]") {
+		if !strings.Contains(logs.String(), "inventory.campaigns_incomplete") || !strings.Contains(logs.String(), "campaigns=[campaign-1]") {
 			t.Fatalf("跳过活动时应告警: %s", logs.String())
 		}
 	})

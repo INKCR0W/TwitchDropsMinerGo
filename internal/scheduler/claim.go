@@ -2,12 +2,12 @@ package scheduler
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
 	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/gql"
+	"twitchdropsminergo/internal/i18n"
 )
 
 func (s *Scheduler) claimReadyDrops(ctx context.Context, drops []*domain.TimedDrop) claimSweepResult {
@@ -18,7 +18,7 @@ func (s *Scheduler) claimReadyDrops(ctx context.Context, drops []*domain.TimedDr
 			if ctx.Err() != nil {
 				return result
 			}
-			s.logger.Warn("认领掉宝失败", "campaign_id", drop.Campaign.ID, "drop_id", drop.ID, "error", err)
+			s.logger.Warn("scheduler.claim_failed", "campaign_id", drop.Campaign.ID, "drop_id", drop.ID, "error", err)
 		}
 		if claimed {
 			result.Claimed++
@@ -55,7 +55,7 @@ func (s *Scheduler) requestDropClaim(ctx context.Context, claimID string) (claim
 		},
 	})
 	if err != nil {
-		return claimOutcome{}, fmt.Errorf("构造 ClaimDrop 请求失败: %w", err)
+		return claimOutcome{}, i18n.Error("scheduler.claim_request_build_failed", "error", err)
 	}
 
 	response, err := s.gqlClient.Do(ctx, operation)
@@ -74,7 +74,7 @@ func (s *Scheduler) processDropClaim(ctx context.Context, message dropEventMessa
 		return err
 	}
 	if drop == nil {
-		s.logger.Warn("收到未知掉宝的认领事件", "drop_id", dropID, "claim_id", claimID)
+		s.logger.Warn("scheduler.unknown_drop_claim", "drop_id", dropID, "claim_id", claimID)
 		return nil
 	}
 
@@ -82,7 +82,7 @@ func (s *Scheduler) processDropClaim(ctx context.Context, message dropEventMessa
 		if _, err := s.claimDrop(ctx, drop); err != nil {
 			// 刷新时会再领一次。立即刷新多半还在故障期间，再失败就要等下次定时刷新
 			s.requestStepAfter(StateInventoryFetch, s.errorRetryDelay)
-			return fmt.Errorf("认领 websocket 掉宝失败: %w", err)
+			return i18n.Error("scheduler.pushed_claim_failed", "error", err)
 		}
 	}
 
@@ -112,7 +112,7 @@ func (s *Scheduler) awaitDropSwitch(ctx context.Context, channelID int64, claime
 			return ctx.Err()
 		}
 		if err != nil {
-			s.logger.Warn("查询 CurrentDrop 失败，不再等待掉宝切换", "channel_id", channelID, "drop_id", claimedDropID, "error", err)
+			s.logger.Warn("scheduler.drop_switch_wait_aborted", "channel_id", channelID, "drop_id", claimedDropID, "error", err)
 			return nil
 		}
 		if currentDropID != claimedDropID {
@@ -132,7 +132,7 @@ func (s *Scheduler) deleteNotification(ctx context.Context, notificationID strin
 		},
 	})
 	if err != nil {
-		return fmt.Errorf("构造 NotificationsDelete 请求失败: %w", err)
+		return i18n.Error("scheduler.notification_request_build_failed", "error", err)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, s.mutationTimeout)
@@ -174,7 +174,7 @@ func (s *Scheduler) updateDropClaim(dropID string, claimID string) (*domain.Time
 
 	campaign, err := cloneCampaign(drop.Campaign)
 	if err != nil {
-		return nil, fmt.Errorf("复制掉宝 %s 失败: %w", dropID, err)
+		return nil, i18n.Error("scheduler.drop_copy_failed", "drop_id", dropID, "error", err)
 	}
 	return campaign.Drop(dropID), nil
 }

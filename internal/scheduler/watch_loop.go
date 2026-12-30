@@ -5,10 +5,11 @@ import (
 	"errors"
 	"time"
 
+	"twitchdropsminergo/internal/i18n"
 	"twitchdropsminergo/internal/watch"
 )
 
-var errWatchInterrupted = errors.New("watch 循环被中断")
+var errWatchInterrupted = i18n.Error("scheduler.watch_interrupted")
 
 func (s *Scheduler) watch(channelID int64) {
 	s.mu.Lock()
@@ -25,9 +26,9 @@ func (s *Scheduler) watch(channelID int64) {
 
 	if changed {
 		if channel, ok := s.tracker.Channel(channelID); ok {
-			s.logger.Info("切换观看频道", watchingLogAttrs(channel)...)
+			s.logger.Info("scheduler.watching_channel_changed", watchingLogAttrs(channel)...)
 		} else {
-			s.logger.Info("切换观看频道", "channel_id", channelID)
+			s.logger.Info("scheduler.watching_channel_changed", "channel_id", channelID)
 		}
 		s.signalWatch()
 	}
@@ -44,9 +45,9 @@ func (s *Scheduler) stopWatching(channelID int64) {
 	s.mu.Unlock()
 
 	if channel, ok := s.tracker.Channel(channelID); ok {
-		s.logger.Info("停止观看频道", watchingLogAttrs(channel)...)
+		s.logger.Info("scheduler.watching_stopped", watchingLogAttrs(channel)...)
 	} else {
-		s.logger.Info("停止观看频道", "channel_id", channelID)
+		s.logger.Info("scheduler.watching_stopped", "channel_id", channelID)
 	}
 	s.signalWatch()
 }
@@ -59,7 +60,7 @@ func (s *Scheduler) idle() {
 	// 没有频道可看可能只是因为库存没查全，这时算出错，不能安静地等到定时刷新
 	startedUnknown := s.snapshot.StartedUnknown
 	if startedUnknown && s.lastRuntimeError == nil {
-		s.lastRuntimeError = errors.New("库存或已领奖励没有查全，不知道还有哪些活动可挂")
+		s.lastRuntimeError = i18n.Error("scheduler.inventory_incomplete")
 		s.runtimeErrorSince = s.nowUTC()
 	}
 	s.mu.Unlock()
@@ -93,9 +94,9 @@ func (s *Scheduler) watchLoop(ctx context.Context) {
 		sentAt := s.nowUTC()
 		played, watchErr := s.tracker.SendWatch(ctx, channelID)
 		if watchErr != nil {
-			s.logger.Warn("发送 watch 请求失败", "channel_id", channelID, "error", watchErr)
+			s.logger.Warn("scheduler.watch_request_failed", "channel_id", channelID, "error", watchErr)
 		} else if !played {
-			s.logger.Warn("watch 请求未成功", "channel_id", channelID)
+			s.logger.Warn("scheduler.watch_request_unsuccessful", "channel_id", channelID)
 		}
 
 		delay := max(s.progressDelay-s.nowUTC().Sub(sentAt), 0)

@@ -37,7 +37,7 @@ func (s *Scheduler) processDropProgress(message dropEventMessage) {
 		"required_minutes", message.Data.RequiredProgressMin,
 	}
 	attrs = append(attrs, s.watchProgressAttrs(message.Data.DropID)...)
-	s.logger.Info("收到掉宝进度更新", attrs...)
+	s.logger.Info("scheduler.drop_progress_received", attrs...)
 }
 
 // applyDropProgress 写入 Twitch 报告的分钟，返回分钟有没有增长。没有会话时掉宝 ID 为空，只清掉本地补的分钟
@@ -146,7 +146,7 @@ func (s *Scheduler) recordRewardPartialProgressLocked(campaign *domain.DropsCamp
 			continue
 		}
 		if _, err := s.rewardProgress.RecordPartialProgress(campaign.ID, drop.ID, drop.CurrentMinutes(), now, campaign.EndsAt); err != nil && s.rewardSaveWarning.allow(now) {
-			s.logger.Warn("保存 reward campaign 观看进度失败，稍后重试", "campaign_id", campaign.ID, "drop_id", drop.ID, "error", err)
+			s.logger.Warn("scheduler.reward_progress_save_retry", "campaign_id", campaign.ID, "drop_id", drop.ID, "error", err)
 		}
 	}
 }
@@ -186,11 +186,11 @@ func (s *Scheduler) recordRewardCompletedLocked(campaign *domain.DropsCampaign, 
 			continue
 		}
 		if _, err := s.rewardProgress.RecordCompletion(campaign.ID, drop.ID, drop.CurrentMinutes(), now, campaign.EndsAt); err != nil {
-			s.logger.Warn("保存 reward campaign 完成状态失败，稍后重试", "campaign_id", campaign.ID, "drop_id", drop.ID, "error", err)
+			s.logger.Warn("scheduler.reward_completion_save_retry", "campaign_id", campaign.ID, "drop_id", drop.ID, "error", err)
 		}
 		drop.MarkClaimed()
 		s.logger.Info(
-			"reward campaign 已达到所需观看时间，请到兑换页面领取",
+			"scheduler.reward_campaign_completed",
 			"campaign_id", campaign.ID,
 			"drop_id", drop.ID,
 			"reward", drop.Name,
@@ -208,7 +208,7 @@ func (s *Scheduler) recordObservedMinutes(campaignID string, dropID string, minu
 		return
 	}
 	if err := s.watchProgress.Record(campaignID, dropID, minutes, expiresAt); err != nil && s.watchSaveWarning.allow(now) {
-		s.logger.Warn("保存观看进度失败，稍后重试", "campaign_id", campaignID, "drop_id", dropID, "error", err)
+		s.logger.Warn("scheduler.watch_progress_save_retry", "campaign_id", campaignID, "drop_id", dropID, "error", err)
 	}
 }
 
@@ -229,7 +229,7 @@ func (s *Scheduler) seedObservedProgress(snapshot inventory.Snapshot) {
 		}
 	}
 	if seeded > 0 {
-		s.logger.Info("已回灌本地记录的观看进度", "drop_count", seeded)
+		s.logger.Info("scheduler.watch_progress_restored", "drop_count", seeded)
 	}
 }
 
@@ -241,9 +241,9 @@ func (s *Scheduler) pruneObservedProgress() {
 	now := s.nowUTC()
 	removed, err := s.watchProgress.PruneExpired(now)
 	if err != nil && s.watchSaveWarning.allow(now) {
-		s.logger.Warn("保存观看进度失败，稍后重试", "error", err)
+		s.logger.Warn("scheduler.watch_progress_save_retry", "error", err)
 	}
 	if removed > 0 {
-		s.logger.Info("已清理过期观看进度", "removed_count", removed)
+		s.logger.Info("scheduler.expired_watch_progress_removed", "removed_count", removed)
 	}
 }

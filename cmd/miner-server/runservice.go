@@ -6,18 +6,20 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 const defaultRuntimeShutdownTimeout = 10 * time.Second
 
-var errRuntimeShutdownTimeout = errors.New("运行组件退出超时")
+var errRuntimeShutdownTimeout = i18n.Error("cli.component_shutdown_timeout")
 
 type runner interface {
 	Run(context.Context) error
 }
 
 type namedRunner struct {
-	name   string
+	name   string // 文案 key，显示时才取文案
 	runner runner
 }
 
@@ -41,7 +43,7 @@ func runServiceWithTimeout(ctx context.Context, stop context.CancelFunc, shutdow
 			continue
 		}
 		if strings.TrimSpace(worker.name) == "" {
-			worker.name = "未命名组件"
+			worker.name = "cli.component_unnamed"
 		}
 		activeWorkers = append(activeWorkers, worker)
 	}
@@ -54,7 +56,7 @@ func runServiceWithTimeout(ctx context.Context, stop context.CancelFunc, shutdow
 		go func(worker namedRunner) {
 			defer func() {
 				if r := recover(); r != nil {
-					resultCh <- runtimeResult{name: worker.name, err: fmt.Errorf("组件 %s 崩溃: %v", worker.name, r)}
+					resultCh <- runtimeResult{name: worker.name, err: i18n.Error("cli.component_crashed", "component", i18n.T(worker.name), "reason", fmt.Sprint(r))}
 				}
 			}()
 			resultCh <- runtimeResult{name: worker.name, err: worker.runner.Run(ctx)}
@@ -96,7 +98,7 @@ func runServiceWithTimeout(ctx context.Context, stop context.CancelFunc, shutdow
 			delete(pending, result.name)
 		case <-shutdownCtx.Done():
 			for name := range pending {
-				results[name] = fmt.Errorf("%w: %s", errRuntimeShutdownTimeout, name)
+				results[name] = fmt.Errorf("%w: %s", errRuntimeShutdownTimeout, i18n.T(name))
 			}
 			pending = map[string]struct{}{}
 		}

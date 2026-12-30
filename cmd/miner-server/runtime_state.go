@@ -2,13 +2,13 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"twitchdropsminergo/internal/app"
 	"twitchdropsminergo/internal/auth"
 	"twitchdropsminergo/internal/config"
 	"twitchdropsminergo/internal/domain"
+	"twitchdropsminergo/internal/i18n"
 	"twitchdropsminergo/internal/pubsub"
 	"twitchdropsminergo/internal/scheduler"
 )
@@ -49,19 +49,19 @@ func newLocalStateSync(application localStateTarget, authState authSnapshotProvi
 
 func (s *localStateSync) Run(ctx context.Context) error {
 	if s == nil {
-		return fmt.Errorf("本地状态同步器未初始化")
+		return i18n.Error("cli.state_sync_uninitialized")
 	}
 	if ctx == nil {
-		return fmt.Errorf("本地状态同步器运行上下文不能为空")
+		return i18n.Error("cli.state_sync_context_required")
 	}
 	if s.application == nil {
-		return fmt.Errorf("本地状态同步缺少应用状态目标")
+		return i18n.Error("cli.state_sync_target_missing")
 	}
 	if s.auth == nil {
-		return fmt.Errorf("本地状态同步缺少认证快照源")
+		return i18n.Error("cli.state_sync_auth_missing")
 	}
 	if s.scheduler == nil {
-		return fmt.Errorf("本地状态同步缺少调度快照源")
+		return i18n.Error("cli.state_sync_scheduler_missing")
 	}
 	if s.interval <= 0 {
 		s.interval = defaultStateSyncInterval

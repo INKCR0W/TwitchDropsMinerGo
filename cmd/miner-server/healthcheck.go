@@ -7,6 +7,7 @@ import (
 
 	"twitchdropsminergo/internal/app"
 	"twitchdropsminergo/internal/auth"
+	"twitchdropsminergo/internal/i18n"
 	"twitchdropsminergo/internal/runtime"
 	"twitchdropsminergo/internal/scheduler"
 	"twitchdropsminergo/internal/storage"
@@ -37,14 +38,19 @@ func unhealthyReason(login auth.Snapshot, status scheduler.StatusSnapshot, now t
 		return formatSince(since), !problemSince.IsZero() && now.Sub(since) >= limit
 	}
 	if since, stuck := stuckFor(status.ErrorSince, stepFailureLimit); stuck {
-		return fmt.Sprintf("从 %s 起没有任何进展，调度步骤一直失败: %s", since, status.LastError)
+		return i18n.T("cli.unhealthy_step_failing", "since", since, "error", status.LastError)
 	}
 	if since, stuck := stuckFor(status.WatchingSince, noProgressLimit); stuck {
-		return fmt.Sprintf("从 %s 起一直有频道可看，但没有任何进展，具体原因见日志", since)
+		return i18n.T("cli.unhealthy_no_progress", "since", since)
 	}
 	// 别的掉宝有进展不代表这个能领到
 	if failure := status.ClaimFailure; !failure.Since.IsZero() && now.Sub(failure.Since) >= claimFailureLimit {
-		return fmt.Sprintf("活动 %s 的掉宝 %s 从 %s 起一直领取失败: %s", failure.Campaign, failure.Drop, formatSince(failure.Since), failure.Reason)
+		return i18n.T("cli.unhealthy_claim_failing",
+			"campaign", failure.Campaign,
+			"drop", failure.Drop,
+			"since", formatSince(failure.Since),
+			"reason", failure.Reason,
+		)
 	}
 	return ""
 }
@@ -52,13 +58,14 @@ func unhealthyReason(login auth.Snapshot, status scheduler.StatusSnapshot, now t
 func runHealthcheck(runtimeDir string) int {
 	layout, err := runtime.ResolveLayout(runtimeDir)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "解析运行目录失败: %v\n", err)
+		fmt.Fprintln(os.Stderr, i18n.T("cli.resolve_runtime_dir_failed", "error", err))
 		return 1
 	}
+	selectConfiguredLanguage(layout.SettingsFile)
 
 	state, err := storage.LoadJSONFile(layout.StateFile, app.RuntimeState{})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "读取状态文件失败: %v\n", err)
+		fmt.Fprintln(os.Stderr, i18n.T("cli.read_state_file_failed", "error", err))
 		return 1
 	}
 
@@ -71,10 +78,10 @@ func runHealthcheck(runtimeDir string) int {
 
 func healthcheckState(state app.RuntimeState, now time.Time) error {
 	if now.Sub(state.UpdatedAt) > healthcheckStaleAfter {
-		return fmt.Errorf("状态心跳停止: updated_at=%s", state.UpdatedAt.UTC().Format(time.RFC3339))
+		return i18n.Error("cli.heartbeat_stopped", "updated_at", state.UpdatedAt.UTC().Format(time.RFC3339))
 	}
 	if state.Healthy {
 		return nil
 	}
-	return fmt.Errorf("不健康: %s", state.LastError)
+	return i18n.Error("cli.unhealthy", "reason", state.LastError)
 }

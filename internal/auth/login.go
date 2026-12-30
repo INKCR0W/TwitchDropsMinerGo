@@ -9,15 +9,16 @@ import (
 	"time"
 
 	"twitchdropsminergo/internal/httpclient"
+	"twitchdropsminergo/internal/i18n"
 )
 
-var ErrLoginRequired = errors.New("需要浏览器登录：请先停止服务，运行 miner-server -login（使用相同的 -runtime-dir）登录后再启动；Docker 使用 docker compose run --rm -it miner -login")
+var ErrLoginRequired = i18n.Error("auth.login_required")
 
 // ErrValidateUnavailable 表示校验端点暂时没有给出结论，不说明登录是否有效
-var ErrValidateUnavailable = errors.New("请求 token validate 失败")
+var ErrValidateUnavailable = i18n.Error("auth.validate_unavailable")
 
 // ErrLoginNotSaved 表示登录有效但没能写进磁盘，原来的登录保持不变，可以用同一登录重试
-var ErrLoginNotSaved = errors.New("保存认证 Cookie 失败")
+var ErrLoginNotSaved = i18n.Error("auth.save_cookies_failed")
 
 // reachabilityMaxAttempts 容忍一次偶发失败，又能让用户很快看到结果
 const reachabilityMaxAttempts = 2
@@ -35,12 +36,12 @@ func (s *State) ensureDeviceID(ctx context.Context) error {
 		Headers: headers,
 	})
 	if err != nil {
-		return fmt.Errorf("获取 device_id 失败: %w", err)
+		return i18n.Error("auth.device_id_request_failed", "error", err)
 	}
 
 	deviceID := s.cookieValue("unique_id")
 	if deviceID == "" {
-		return fmt.Errorf("获取 device_id 失败: 响应中缺少 unique_id cookie")
+		return i18n.Error("auth.device_id_cookie_missing")
 	}
 
 	s.mu.Lock()
@@ -55,7 +56,7 @@ func (s *State) ensureAuthenticated(ctx context.Context) error {
 	if ctx.Err() != nil || !errors.Is(err, ErrValidateUnavailable) || !s.postponeRevalidation() {
 		return err
 	}
-	s.logger.Warn("复核登录失败，沿用上次的校验结果", "error", err, "retry_in", s.revalidateInterval.String())
+	s.logger.Warn("auth.revalidation_postponed", "error", err, "retry_in", s.revalidateInterval.String())
 	return nil
 }
 
@@ -82,7 +83,7 @@ func (s *State) Login(ctx context.Context, accessToken string) error {
 		return err
 	}
 	if status != http.StatusOK {
-		return fmt.Errorf("登录没有被 Twitch 接受: HTTP %d", status)
+		return i18n.Error("auth.login_rejected", "status", status)
 	}
 	userID, err := validatedUserID(validated, s.clientInfo.ClientID)
 	if err != nil {
@@ -116,12 +117,12 @@ func (s *State) validateSavedLogin(ctx context.Context) error {
 		return ErrLoginRequired
 	}
 	if status != http.StatusOK {
-		return fmt.Errorf("验证 access token 失败: HTTP %d", status)
+		return i18n.Error("auth.token_check_failed_status", "status", status)
 	}
 	userID, err := validatedUserID(response, s.clientInfo.ClientID)
 	if err != nil {
 		s.clearAccessState()
-		return fmt.Errorf("%w；%v", ErrLoginRequired, err)
+		return i18n.Error("auth.login_required_because", "error", ErrLoginRequired, "reason", err.Error())
 	}
 	s.setValidatedLogin(token, userID)
 	return nil
@@ -129,11 +130,11 @@ func (s *State) validateSavedLogin(ctx context.Context) error {
 
 func validatedUserID(response validateResponse, clientID string) (int64, error) {
 	if response.ClientID != clientID {
-		return 0, fmt.Errorf("验证 access token 失败: client_id 不匹配")
+		return 0, i18n.Error("auth.token_client_id_mismatch")
 	}
 	userID, err := strconv.ParseInt(response.UserID, 10, 64)
 	if err != nil || userID <= 0 {
-		return 0, fmt.Errorf("验证 access token 失败: user_id 无效")
+		return 0, i18n.Error("auth.token_user_id_invalid")
 	}
 	return userID, nil
 }
@@ -161,7 +162,7 @@ func (s *State) validateAccessToken(ctx context.Context, accessToken string) (va
 
 	var parsed validateResponse
 	if err := response.DecodeJSON(&parsed); err != nil {
-		return validateResponse{}, 0, fmt.Errorf("解析 token validate 响应失败: %w", err)
+		return validateResponse{}, 0, i18n.Error("auth.parse_validate_response_failed", "error", err)
 	}
 
 	return parsed, response.StatusCode, nil
@@ -175,7 +176,7 @@ func (s *State) requestValidate(ctx context.Context, request httpclient.Request)
 		return httpclient.Response{}, fmt.Errorf("%w: %w", ErrValidateUnavailable, err)
 	}
 	if response.StatusCode == http.StatusTooManyRequests {
-		return httpclient.Response{}, fmt.Errorf("%w: 状态码 %d", ErrValidateUnavailable, response.StatusCode)
+		return httpclient.Response{}, i18n.Error("auth.validate_unavailable_status", "error", ErrValidateUnavailable, "status", response.StatusCode)
 	}
 	return response, nil
 }

@@ -2,10 +2,10 @@ package watch
 
 import (
 	"context"
-	"fmt"
 	"strconv"
 
 	"twitchdropsminergo/internal/gql"
+	"twitchdropsminergo/internal/i18n"
 )
 
 func (t *Tracker) lookupChannel(channelID int64) (channelSpec, error) {
@@ -40,13 +40,13 @@ func (t *Tracker) fetchChannel(ctx context.Context, spec channelSpec) (fetchedCh
 		"channel": spec.Login,
 	})
 	if err != nil {
-		return fetchedChannel{}, fmt.Errorf("构造 GetStreamInfo 请求失败: %w", err)
+		return fetchedChannel{}, i18n.Error("watch.build_stream_info_request_failed", "error", err)
 	}
 
 	response, err := t.gqlClient.Do(ctx, operation)
 	fetched, err := parseGetStreamInfoResponse(spec, response, err)
 	if err != nil {
-		return fetchedChannel{}, fmt.Errorf("查询 GetStreamInfo 失败: %w", err)
+		return fetchedChannel{}, i18n.Error("watch.query_stream_info_failed", "error", err)
 	}
 
 	if fetched.Stream == nil {
@@ -57,17 +57,17 @@ func (t *Tracker) fetchChannel(ctx context.Context, spec channelSpec) (fetchedCh
 		"channelID": strconv.FormatInt(spec.ID, 10),
 	})
 	if err != nil {
-		return fetchedChannel{}, fmt.Errorf("构造 AvailableDrops 请求失败: %w", err)
+		return fetchedChannel{}, i18n.Error("watch.build_available_drops_request_failed", "error", err)
 	}
 
 	response, err = t.gqlClient.Do(ctx, available)
 	if ctx.Err() != nil {
-		return fetchedChannel{}, fmt.Errorf("请求 AvailableDrops 失败: %w", ctx.Err())
+		return fetchedChannel{}, i18n.Error("watch.request_available_drops_failed", "error", ctx.Err())
 	}
 	fetched.Stream.OfferedCampaignIDs, err = parseAvailableDropsResponse(response, err)
 	if err != nil {
 		// 保留已确认的在线 stream, 不能因为查不到可推进活动就把频道判为离线
-		t.logger.Warn("没有查到可推进的活动，保留在线状态", "channel_id", spec.ID, "error", err)
+		t.logger.Warn("watch.available_campaigns_unavailable", "channel_id", spec.ID, "error", err)
 	}
 	return fetched, nil
 }
@@ -79,18 +79,18 @@ func (t *Tracker) fillOfferedCampaigns(ctx context.Context, specs []channelSpec,
 			"channelID": strconv.FormatInt(spec.ID, 10),
 		})
 		if err != nil {
-			return fmt.Errorf("构造 AvailableDrops 请求失败: %w", err)
+			return i18n.Error("watch.build_available_drops_request_failed", "error", err)
 		}
 		operations = append(operations, operation)
 	}
 
 	results, err := t.gqlClient.DoBatch(ctx, operations)
 	if err != nil {
-		t.logger.Warn("批量请求 AvailableDrops 失败，保留在线状态", "channel_count", len(specs), "error", err)
+		t.logger.Warn("watch.batch_available_drops_failed", "channel_count", len(specs), "error", err)
 		return nil
 	}
 	if len(results) != len(operations) {
-		t.logger.Warn("AvailableDrops batch 响应数量不匹配，保留在线状态", "requested", len(operations), "received", len(results))
+		t.logger.Warn("watch.available_drops_count_mismatch", "requested", len(operations), "received", len(results))
 		return nil
 	}
 
@@ -99,7 +99,7 @@ func (t *Tracker) fillOfferedCampaigns(ctx context.Context, specs []channelSpec,
 		spec := specs[index]
 		campaignIDs, err := parseAvailableDropsResponse(result.Response, result.Err)
 		if err != nil {
-			failures = append(failures, fmt.Errorf("频道 %d: %w", spec.ID, err))
+			failures = append(failures, i18n.Error("watch.channel_error", "channel_id", spec.ID, "error", err))
 			continue
 		}
 
@@ -111,7 +111,7 @@ func (t *Tracker) fillOfferedCampaigns(ctx context.Context, specs []channelSpec,
 		fetched[spec.ID] = channel
 	}
 	if len(failures) > 0 {
-		t.logger.Warn("部分频道没有查到可推进的活动，保留在线状态", "channel_count", len(failures), "first_error", failures[0])
+		t.logger.Warn("watch.some_available_campaigns_unavailable", "channel_count", len(failures), "first_error", failures[0])
 	}
 
 	return nil

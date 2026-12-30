@@ -1,17 +1,25 @@
 package config
 
 import (
-	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 func (s *Settings) Validate() error {
 	if s == nil {
-		return fmt.Errorf("配置不能为空")
+		return i18n.Error("config.settings_required")
 	}
 
 	defaults := DefaultSettings()
+
+	language, err := parseLanguage(s.Language)
+	if err != nil {
+		return err
+	}
+	s.Language = language
 
 	s.Proxy = strings.TrimSpace(s.Proxy)
 	if _, err := ParseProxyURL(s.Proxy); err != nil {
@@ -22,7 +30,7 @@ func (s *Settings) Validate() error {
 	s.Exclude = normalizeStringList(s.Exclude)
 
 	if s.ConnectionQuality < 1 || s.ConnectionQuality > 6 {
-		return fmt.Errorf("connection_quality 必须在 1 到 6 之间")
+		return i18n.Error("config.connection_quality_out_of_range")
 	}
 
 	if s.PriorityMode == "" {
@@ -31,18 +39,18 @@ func (s *Settings) Validate() error {
 	switch s.PriorityMode {
 	case PriorityOnly, EndingSoonest, LowAvailabilityFirst, SmartBalance:
 	default:
-		return fmt.Errorf("priority_mode %q 不受支持", s.PriorityMode)
+		return i18n.Error("config.priority_mode_unsupported", "mode", strconv.Quote(string(s.PriorityMode)))
 	}
 
 	if s.SmartPrioritySafetyMinutes < 0 {
-		return fmt.Errorf("smart_priority_safety_minutes 不能小于 0")
+		return i18n.Error("config.smart_priority_safety_minutes_negative")
 	}
 	if s.SmartPrioritySafetyMinutes == 0 {
 		s.SmartPrioritySafetyMinutes = defaults.SmartPrioritySafetyMinutes
 	}
 
 	if s.WatchStallMinutes < 0 {
-		return fmt.Errorf("watch_stall_minutes 不能小于 0，0 表示不因停滞换台")
+		return i18n.Error("config.watch_stall_minutes_negative")
 	}
 
 	s.Log.Level = strings.ToLower(strings.TrimSpace(s.Log.Level))
@@ -52,7 +60,7 @@ func (s *Settings) Validate() error {
 	switch s.Log.Level {
 	case "debug", "info", "warn", "error":
 	default:
-		return fmt.Errorf("日志级别 %q 不受支持", s.Log.Level)
+		return i18n.Error("config.log_level_unsupported", "level", strconv.Quote(s.Log.Level))
 	}
 
 	s.Log.Format = strings.ToLower(strings.TrimSpace(s.Log.Format))
@@ -62,17 +70,27 @@ func (s *Settings) Validate() error {
 	switch s.Log.Format {
 	case "text", "json":
 	default:
-		return fmt.Errorf("日志格式 %q 不受支持", s.Log.Format)
+		return i18n.Error("config.log_format_unsupported", "format", strconv.Quote(s.Log.Format))
 	}
 
 	if s.Log.MaxSizeBytes < 0 {
-		return fmt.Errorf("日志最大大小不能小于 0")
+		return i18n.Error("config.log_max_size_negative")
 	}
 	if s.Log.MaxBackups < 0 {
-		return fmt.Errorf("日志备份数量不能小于 0")
+		return i18n.Error("config.log_max_backups_negative")
 	}
 
 	return nil
+}
+
+func parseLanguage(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	language, ok := i18n.Normalize(raw)
+	if !ok {
+		supported := append([]string{i18n.Auto}, i18n.Languages()...)
+		return "", i18n.Error("config.language_unsupported", "language", strconv.Quote(raw), "supported", strings.Join(supported, ", "))
+	}
+	return language, nil
 }
 
 func normalizeStringList(values []string) []string {

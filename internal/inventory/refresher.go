@@ -2,7 +2,6 @@ package inventory
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"log/slog"
 	"sync"
@@ -11,6 +10,7 @@ import (
 	"twitchdropsminergo/internal/auth"
 	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/gql"
+	"twitchdropsminergo/internal/i18n"
 	"twitchdropsminergo/internal/rewards"
 )
 
@@ -64,10 +64,10 @@ type Refresher struct {
 
 func NewRefresher(options Options) (*Refresher, error) {
 	if options.GQLClient == nil {
-		return nil, fmt.Errorf("inventory GQL 客户端不能为空")
+		return nil, i18n.Error("inventory.gql_client_required")
 	}
 	if options.AuthState == nil {
-		return nil, fmt.Errorf("inventory 认证状态不能为空")
+		return nil, i18n.Error("inventory.auth_state_required")
 	}
 
 	now := options.Clock
@@ -158,19 +158,19 @@ func cloneIntMap(values map[string]int) map[string]int {
 // Refresh 拉取并合并库存数据，不能并发调用
 func (r *Refresher) Refresh(ctx context.Context, options RefreshOptions) (Snapshot, error) {
 	if r == nil {
-		return Snapshot{}, fmt.Errorf("inventory 刷新器未初始化")
+		return Snapshot{}, i18n.Error("inventory.refresher_not_initialized")
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
 	if err := r.authState.Validate(ctx); err != nil {
-		return Snapshot{}, fmt.Errorf("校验认证状态失败: %w", err)
+		return Snapshot{}, i18n.Error("inventory.validate_auth_failed", "error", err)
 	}
 
 	authSnapshot := r.authState.Snapshot()
 	if authSnapshot.UserID == 0 {
-		return Snapshot{}, fmt.Errorf("认证状态缺少 user_id")
+		return Snapshot{}, i18n.Error("inventory.user_id_missing")
 	}
 	now := r.now().UTC()
 
@@ -194,13 +194,13 @@ func (r *Refresher) Refresh(ctx context.Context, options RefreshOptions) (Snapsh
 		return Snapshot{}, ctx.Err()
 	}
 	if err != nil {
-		r.logger.Warn("奖励活动没有查全，其余沿用上次的数据", "found_count", len(rewardCampaigns), "known_count", len(r.rewardCampaigns), "error", err)
+		r.logger.Warn("inventory.reward_campaigns_incomplete", "found_count", len(rewardCampaigns), "known_count", len(r.rewardCampaigns), "error", err)
 		rewardCampaigns = addKnownRewardCampaigns(rewardCampaigns, r.rewardCampaigns)
 	}
 	r.rewardCampaigns = rewardCampaigns
 	mergedPayload, err = mergeMaps(mergedPayload, r.convertRewardCampaigns(r.rewardCampaigns, now))
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("合并 RewardCampaigns 数据失败: %w", err)
+		return Snapshot{}, i18n.Error("inventory.merge_reward_campaigns_failed", "error", err)
 	}
 
 	campaigns, err := buildCampaigns(mergedPayload, started.claimedBenefits, r.logger)

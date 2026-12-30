@@ -30,7 +30,7 @@ type progressFlusher struct {
 func (f progressFlusher) Run(ctx context.Context) error {
 	err := f.service.Run(ctx)
 	if flushErr := errors.Join(f.stores.rewards.Flush(), f.stores.watch.Flush()); flushErr != nil {
-		f.logger.Warn("停机前仍有进度没能保存，重启后会从上次保存的进度继续", "error", flushErr)
+		f.logger.Warn("cli.flush_progress_failed", "error", flushErr)
 	}
 	return err
 }
@@ -47,9 +47,9 @@ func waitForAuthentication(ctx context.Context, validate func(context.Context) e
 			return ctx.Err()
 		}
 
-		logger.Warn("启动认证校验失败，等待后重试", "error", err, "retry_delay", retryDelay.String())
+		logger.Warn("cli.startup_auth_retrying", "error", err, "retry_delay", retryDelay.String())
 		if recordErr := application.RecordFailure(err); recordErr != nil {
-			logger.Warn("写入失败状态失败", "error", recordErr)
+			logger.Warn("cli.record_failure_failed", "error", recordErr)
 		}
 
 		select {
@@ -76,7 +76,7 @@ func initializeAccountProgress(layout runtime.Layout, state *auth.State, logger 
 	}
 	warnQuarantined(logger, watch.Quarantine())
 
-	logger.Info("账号进度存储已就绪", "rewards_file", files.RewardsFile, "progress_file", files.ProgressFile)
+	logger.Info("cli.account_progress_ready", "rewards_file", files.RewardsFile, "progress_file", files.ProgressFile)
 	return accountProgressStores{rewards: reward, watch: watch}, nil
 }
 
@@ -84,7 +84,7 @@ func warnQuarantined(logger *slog.Logger, quarantine *storage.Quarantine) {
 	if quarantine == nil {
 		return
 	}
-	logger.Warn("进度文件已损坏，已隔离并从空进度开始",
+	logger.Warn("cli.progress_file_quarantined",
 		"path", quarantine.Path,
 		"quarantined", quarantine.Moved,
 		"error", quarantine.Cause,

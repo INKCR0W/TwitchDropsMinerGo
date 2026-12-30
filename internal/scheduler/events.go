@@ -3,10 +3,10 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"twitchdropsminergo/internal/domain"
+	"twitchdropsminergo/internal/i18n"
 	"twitchdropsminergo/internal/pubsub"
 )
 
@@ -21,7 +21,7 @@ func (s *Scheduler) handleStreamUpdate(ctx context.Context, event pubsub.Event) 
 func (s *Scheduler) handleDropEvent(ctx context.Context, event pubsub.Event) error {
 	var message dropEventMessage
 	if err := json.Unmarshal(event.Message, &message); err != nil {
-		return fmt.Errorf("解析掉宝 PubSub 事件失败: %w", err)
+		return i18n.Error("scheduler.drop_event_parse_failed", "error", err)
 	}
 
 	switch message.Type {
@@ -37,7 +37,7 @@ func (s *Scheduler) handleDropEvent(ctx context.Context, event pubsub.Event) err
 func (s *Scheduler) handleNotificationEvent(ctx context.Context, event pubsub.Event) error {
 	var message notificationEventMessage
 	if err := json.Unmarshal(event.Message, &message); err != nil {
-		return fmt.Errorf("解析通知 PubSub 事件失败: %w", err)
+		return i18n.Error("scheduler.notification_event_parse_failed", "error", err)
 	}
 
 	if message.Type != "create-notification" {
@@ -49,11 +49,11 @@ func (s *Scheduler) handleNotificationEvent(ctx context.Context, event pubsub.Ev
 	case "user_drop_reward_reminder_notification", "quests_viewer_reward_campaign_earned_emote":
 		s.requestStep(StateInventoryFetch)
 		if strings.TrimSpace(notification.ID) == "" {
-			s.logger.Warn("奖励通知缺少 id，跳过删除", "type", notification.Type)
+			s.logger.Warn("scheduler.notification_id_missing", "type", notification.Type)
 			return nil
 		}
 		if err := s.deleteNotification(ctx, notification.ID); err != nil {
-			return fmt.Errorf("删除奖励通知失败: %w", err)
+			return i18n.Error("scheduler.notification_delete_failed", "error", err)
 		}
 	}
 
@@ -74,7 +74,7 @@ func (s *Scheduler) onChannelChange(_, after domain.Channel) {
 func (s *Scheduler) ensureUserTopics() error {
 	userID := s.authState.Snapshot().UserID
 	if userID <= 0 {
-		return fmt.Errorf("认证状态缺少 user_id")
+		return i18n.Error("scheduler.user_id_missing")
 	}
 
 	s.mu.Lock()

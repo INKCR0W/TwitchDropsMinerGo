@@ -47,7 +47,7 @@ func TestNewPersistentJarQuarantinesCorruptFileAndStartsEmpty(t *testing.T) {
 	if string(data) != "{ not json" {
 		t.Errorf("隔离文件应保留原始内容, got=%q", data)
 	}
-	if !strings.Contains(logs.String(), "Cookie 文件已损坏") {
+	if !strings.Contains(logs.String(), "httpclient.cookies_quarantined") {
 		t.Errorf("应记录损坏告警, logs=%q", logs.String())
 	}
 }
@@ -80,7 +80,7 @@ func TestNewPersistentJarStartsEmptyWhenQuarantineFails(t *testing.T) {
 	if cookies := jar.Cookies(targetURL); len(cookies) != 0 {
 		t.Fatalf("隔离失败后仍应以空 jar 启动, got=%#v", cookies)
 	}
-	if !strings.Contains(logs.String(), "隔离损坏的 Cookie 文件失败") {
+	if !strings.Contains(logs.String(), "httpclient.quarantine_cookies_failed") {
 		t.Errorf("应记录隔离失败告警, logs=%q", logs.String())
 	}
 }
@@ -128,7 +128,7 @@ func TestNewPersistentJarRecoversFromBackupWithoutQuarantine(t *testing.T) {
 	if _, statErr := os.Stat(path + ".corrupt"); !errors.Is(statErr, os.ErrNotExist) {
 		t.Errorf("备份可用时不应隔离任何文件, err=%v", statErr)
 	}
-	if strings.Contains(logs.String(), "损坏") {
+	if logs.Len() != 0 {
 		t.Errorf("备份可用时不应告警, logs=%q", logs.String())
 	}
 }

@@ -2,11 +2,12 @@ package httpclient
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
+	"twitchdropsminergo/internal/i18n"
 	"twitchdropsminergo/internal/secure"
 	"twitchdropsminergo/internal/storage"
 )
@@ -24,7 +25,7 @@ func (j *PersistentJar) load() error {
 		quarantined, quarantineErr := storage.QuarantineCorrupt(j.path)
 		if quarantineErr != nil {
 			j.logger.Warn(
-				"隔离损坏的 Cookie 文件失败，仍将以空 jar 重新登录",
+				"httpclient.quarantine_cookies_failed",
 				"path", j.path,
 				"quarantined", quarantined,
 				"error", quarantineErr,
@@ -32,21 +33,21 @@ func (j *PersistentJar) load() error {
 			)
 		} else {
 			j.logger.Warn(
-				"Cookie 文件已损坏，已隔离并将重新登录",
+				"httpclient.cookies_quarantined",
 				"path", j.path,
 				"quarantined", quarantined,
 				"error", err,
 			)
 		}
 	case err != nil:
-		return fmt.Errorf("读取 Cookie Jar 失败: %w", err)
+		return i18n.Error("httpclient.read_cookie_jar_failed", "error", err)
 	}
 
 	now := time.Now()
 	for rawURL, persisted := range fileData.Cookies {
 		parsedURL, err := url.Parse(rawURL)
 		if err != nil {
-			return fmt.Errorf("解析 Cookie 来源 URL %q 失败: %w", rawURL, err)
+			return i18n.Error("httpclient.parse_cookie_url_failed", "url", strconv.Quote(rawURL), "error", err)
 		}
 
 		cookies := make([]*http.Cookie, 0, len(persisted))

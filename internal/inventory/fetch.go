@@ -3,11 +3,11 @@ package inventory
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"slices"
 	"time"
 
 	"twitchdropsminergo/internal/gql"
+	"twitchdropsminergo/internal/i18n"
 )
 
 // startedCampaigns 是库存中进行中的活动和已领奖励。complete 为 false 时有条目没查到，不在 parts 中的活动可能已有进度或已领取
@@ -21,12 +21,12 @@ func (r *Refresher) fetchStartedCampaigns(ctx context.Context) (startedCampaigns
 	const startedPath = "currentUser.inventory.dropCampaignsInProgress"
 	response, queryErr := r.gqlClient.Do(ctx, gql.MustLookup(gql.OperationInventory))
 	if gql.IsMissing(queryErr, startedPath) {
-		return startedCampaigns{}, fmt.Errorf("请求 Inventory 失败: %w", queryErr)
+		return startedCampaigns{}, i18n.Error("inventory.request_inventory_failed", "error", queryErr)
 	}
 
 	inventoryRoot, err := nestedValue(response.Data, "currentUser", "inventory")
 	if err != nil {
-		return startedCampaigns{}, fmt.Errorf("解析 Inventory 响应失败: %w", err)
+		return startedCampaigns{}, i18n.Error("inventory.parse_inventory_failed", "error", err)
 	}
 	inventoryMap, err := asMap(inventoryRoot, "Inventory.currentUser.inventory")
 	if err != nil {
@@ -54,12 +54,12 @@ func (r *Refresher) fetchListedCampaigns(ctx context.Context) (map[string]campai
 	const listPath = "currentUser.dropCampaigns"
 	response, queryErr := r.gqlClient.Do(ctx, gql.MustLookup(gql.OperationCampaigns))
 	if gql.IsMissing(queryErr, listPath) {
-		return nil, fmt.Errorf("请求 Campaigns 失败: %w", queryErr)
+		return nil, i18n.Error("inventory.request_campaigns_failed", "error", queryErr)
 	}
 
 	campaignsRoot, err := nestedValue(response.Data, "currentUser", "dropCampaigns")
 	if err != nil {
-		return nil, fmt.Errorf("解析 Campaigns 响应失败: %w", err)
+		return nil, i18n.Error("inventory.parse_campaigns_failed", "error", err)
 	}
 	var campaignList []any
 	if campaignsRoot != nil {
@@ -70,7 +70,7 @@ func (r *Refresher) fetchListedCampaigns(ctx context.Context) (map[string]campai
 
 	parts := parseCampaignParts(campaignList, listPath, queryErr)
 	if queryErr != nil && len(campaignList) > 0 && len(parts) == 0 {
-		return nil, fmt.Errorf("活动列表的 %d 个条目都没有查到: %w", len(campaignList), queryErr)
+		return nil, i18n.Error("inventory.no_listed_campaigns", "count", len(campaignList), "error", queryErr)
 	}
 	return parts, nil
 }

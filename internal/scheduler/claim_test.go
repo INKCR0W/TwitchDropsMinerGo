@@ -78,8 +78,8 @@ func TestWithheldDropRetriesOnEveryRefreshAndWarnsOnce(t *testing.T) {
 		assertClaimState(t, scheduler, backend, 3, false)
 		assertLogCount(t, logs, 1, "level=WARN")
 		assertLogCount(t, logs, 1, "level=WARN", `campaign="Rust Kickoff"`, "drop=Facemask", "link_url="+claimTestLinkURL, "ends_at=")
-		assertLogCount(t, logs, 3, "待认领掉宝处理完成", "claimed_count=0", "failed_count=1")
-		assertLogCount(t, logs, 0, "认领掉宝成功")
+		assertLogCount(t, logs, 3, "scheduler.ready_drops_processed", "claimed_count=0", "failed_count=1")
+		assertLogCount(t, logs, 0, "scheduler.claim_succeeded")
 	})
 }
 
@@ -94,7 +94,7 @@ func TestWithheldDropIsClaimedOnNextRefreshAfterLinking(t *testing.T) {
 		advanceClock(15 * time.Minute)
 
 		assertClaimState(t, scheduler, backend, 2, true)
-		assertLogCount(t, logs, 1, "认领掉宝成功", "campaign_id=campaign-claim", "drop_id="+claimTestDropID, `campaign="Rust Kickoff"`, "drop=Facemask")
+		assertLogCount(t, logs, 1, "scheduler.claim_succeeded", "campaign_id=campaign-claim", "drop_id="+claimTestDropID, `campaign="Rust Kickoff"`, "drop=Facemask")
 	})
 }
 
@@ -122,7 +122,7 @@ func TestRejectedClaimWarnsAgainOnlyWhenStatusChanges(t *testing.T) {
 
 		assertClaimState(t, scheduler, backend, 1, false)
 		assertLogCount(t, logs, 1, "level=WARN", "drop=Facemask", "status=INELIGIBLE")
-		assertLogCount(t, logs, 1, "待认领掉宝处理完成", "failed_count=1")
+		assertLogCount(t, logs, 1, "scheduler.ready_drops_processed", "failed_count=1")
 
 		advanceClock(30 * time.Minute)
 		assertClaimState(t, scheduler, backend, 2, false)
@@ -151,8 +151,8 @@ func TestFailedClaimRequestRetriesOnEveryRefresh(t *testing.T) {
 
 				advanceClock(50 * time.Minute)
 				assertClaimState(t, scheduler, test.backend, 3, false)
-				assertLogCount(t, logs, 3, "level=WARN", "认领掉宝失败", test.reason)
-				assertLogCount(t, logs, 3, "待认领掉宝处理完成", "failed_count=1")
+				assertLogCount(t, logs, 3, "level=WARN", "scheduler.claim_failed", test.reason)
+				assertLogCount(t, logs, 3, "scheduler.ready_drops_processed", "failed_count=1")
 			})
 		})
 	}
@@ -185,7 +185,7 @@ func TestPushedDropClaimLogsSuccess(t *testing.T) {
 			t.Fatalf("处理认领推送失败: %v", err)
 		}
 		assertClaimState(t, scheduler, backend, 1, true)
-		assertLogCount(t, logs, 1, "认领掉宝成功", "campaign_id=campaign-claim", "drop_id="+claimTestDropID, `campaign="Rust Kickoff"`, "drop=Facemask")
+		assertLogCount(t, logs, 1, "scheduler.claim_succeeded", "campaign_id=campaign-claim", "drop_id="+claimTestDropID, `campaign="Rust Kickoff"`, "drop=Facemask")
 	})
 }
 
@@ -200,7 +200,7 @@ func TestPushedDropClaimDoesNotRepeatWithheldWarning(t *testing.T) {
 		}
 		assertClaimState(t, scheduler, backend, 3, false)
 		assertLogCount(t, logs, 1, "level=WARN")
-		assertLogCount(t, logs, 0, "认领掉宝成功")
+		assertLogCount(t, logs, 0, "scheduler.claim_succeeded")
 	})
 }
 
@@ -225,8 +225,8 @@ func TestClaimTimeoutDoesNotBlockRemainingDrops(t *testing.T) {
 				if elapsed != test.wantElapsed || claimed != 2 {
 					t.Fatalf("批量认领结果不匹配: elapsed=%s want=%s claimed=%d want=2\n%s", elapsed, test.wantElapsed, claimed, logs)
 				}
-				assertLogCount(t, logs, 1, "level=WARN", "认领掉宝失败", "drop_id=campaign-1-drop")
-				assertLogCount(t, logs, 1, "待认领掉宝处理完成", "claimed_count=2", "failed_count=1")
+				assertLogCount(t, logs, 1, "level=WARN", "scheduler.claim_failed", "drop_id=campaign-1-drop")
+				assertLogCount(t, logs, 1, "scheduler.ready_drops_processed", "claimed_count=2", "failed_count=1")
 			})
 		})
 	}

@@ -2,8 +2,6 @@ package pubsub
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -13,6 +11,7 @@ import (
 
 	"twitchdropsminergo/internal/auth"
 	"twitchdropsminergo/internal/httpclient"
+	"twitchdropsminergo/internal/i18n"
 )
 
 const (
@@ -24,10 +23,10 @@ const (
 )
 
 var (
-	ErrTopicLimitExceeded = errors.New("PubSub topic 数量超过分片上限")
-	ErrManagerNotRunning  = errors.New("PubSub 管理器未启动")
+	ErrTopicLimitExceeded = i18n.Error("pubsub.topic_limit_exceeded")
+	ErrManagerNotRunning  = i18n.Error("pubsub.manager_not_running")
 
-	errAuthRejected = errors.New("认证被拒绝")
+	errAuthRejected = i18n.Error("pubsub.auth_rejected")
 )
 
 type Authenticator interface {
@@ -121,7 +120,7 @@ type Manager struct {
 
 func NewManager(options Options) (*Manager, error) {
 	if options.Auth == nil {
-		return nil, fmt.Errorf("PubSub 认证状态不能为空")
+		return nil, i18n.Error("pubsub.auth_required")
 	}
 
 	logger := options.Logger

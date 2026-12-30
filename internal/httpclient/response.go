@@ -2,8 +2,9 @@ package httpclient
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 type Response struct {
@@ -14,7 +15,7 @@ type Response struct {
 
 func (r Response) DecodeJSON(target any) error {
 	if err := json.Unmarshal(r.Body, target); err != nil {
-		return fmt.Errorf("解析响应 JSON 失败: %w", err)
+		return i18n.Error("httpclient.decode_response_failed", "error", err)
 	}
 
 	return nil

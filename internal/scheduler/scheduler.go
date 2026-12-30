@@ -230,7 +230,7 @@ func (s *Scheduler) snapshotCopy() inventory.Snapshot {
 
 	cloned, err := cloneInventorySnapshot(s.snapshot)
 	if err != nil {
-		s.logger.Warn("复制 inventory 快照失败", "error", err)
+		s.logger.Warn("scheduler.inventory_copy_failed", "error", err)
 		return inventory.Snapshot{}
 	}
 	return cloned

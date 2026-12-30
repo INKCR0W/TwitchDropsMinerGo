@@ -1,10 +1,12 @@
 package runtime
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 const DefaultRootDir = "runtime"
@@ -28,7 +30,7 @@ func ResolveLayout(rootDir string) (Layout, error) {
 
 	absoluteRoot, err := filepath.Abs(rootDir)
 	if err != nil {
-		return Layout{}, fmt.Errorf("解析绝对路径失败: %w", err)
+		return Layout{}, i18n.Error("runtime.resolve_absolute_path_failed", "error", err)
 	}
 
 	absoluteRoot = filepath.Clean(absoluteRoot)
@@ -50,7 +52,7 @@ func ResolveLayout(rootDir string) (Layout, error) {
 func (l Layout) Ensure() error {
 	for _, dir := range []string{l.RootDir, l.StateDir, l.LogsDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return fmt.Errorf("创建目录 %q 失败: %w", dir, err)
+			return i18n.Error("runtime.create_dir_failed", "path", strconv.Quote(dir), "error", err)
 		}
 	}
 

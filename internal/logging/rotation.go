@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 const rotationRetryInterval = time.Minute
@@ -63,7 +65,7 @@ func (rf *rotatingFile) Write(p []byte) (int, error) {
 	}
 	if rf.file == nil {
 		if err := rf.open(); err != nil {
-			return 0, fmt.Errorf("重新打开日志文件失败: %w", err)
+			return 0, i18n.Error("logging.reopen_failed", "error", err)
 		}
 	}
 
@@ -75,9 +77,9 @@ func (rf *rotatingFile) Write(p []byte) (int, error) {
 				return 0, err
 			}
 			rf.retryAt = time.Now().Add(rotationRetryInterval)
-			_, warningErr = fmt.Fprintf(os.Stderr, "警告: 轮转日志文件失败，已重新打开，继续写入当前文件: %v\n", err)
+			_, warningErr = fmt.Fprintln(os.Stderr, i18n.T("logging.rotate_failed_continuing", "error", err))
 			if warningErr != nil {
-				warningErr = errors.Join(err, fmt.Errorf("输出日志轮转警告失败: %w", warningErr))
+				warningErr = errors.Join(err, i18n.Error("logging.print_rotate_warning_failed", "error", warningErr))
 			}
 		}
 	}
@@ -96,7 +98,7 @@ func (rf *rotatingFile) rotateLocked() error {
 	}
 	reopenErr := rf.open()
 	if reopenErr != nil {
-		reopenErr = fmt.Errorf("重新打开日志文件失败: %w", reopenErr)
+		reopenErr = i18n.Error("logging.reopen_failed", "error", reopenErr)
 	}
 	return errors.Join(err, reopenErr)
 }
@@ -127,7 +129,7 @@ func rotateIfNeeded(path string, maxSize int64, maxBackups int) error {
 		if os.IsNotExist(err) {
 			return nil
 		}
-		return fmt.Errorf("检查日志文件失败: %w", err)
+		return i18n.Error("logging.stat_failed", "error", err)
 	}
 	if info.Size() < maxSize {
 		return nil
@@ -146,7 +148,7 @@ func rotateBackups(path string, maxBackups int) error {
 		return err
 	}
 	if err := os.Rename(path, backupPath(path, 0)); err != nil {
-		return fmt.Errorf("轮转日志文件失败: %w", err)
+		return i18n.Error("logging.rotate_failed", "error", err)
 	}
 	return settlePending(path, maxBackups)
 }
@@ -174,7 +176,7 @@ func settlePending(path string, maxBackups int) error {
 	for ; free > 0; free-- {
 		src, dst := backupPath(path, free-1), backupPath(path, free)
 		if err := os.Rename(src, dst); err != nil {
-			return fmt.Errorf("轮转日志备份 %q 到 %q 失败: %w", src, dst, err)
+			return i18n.Error("logging.shift_backup_failed", "source", strconv.Quote(src), "target", strconv.Quote(dst), "error", err)
 		}
 	}
 	return nil
@@ -183,7 +185,7 @@ func settlePending(path string, maxBackups int) error {
 func pruneBackups(path string, maxBackups int) error {
 	entries, err := os.ReadDir(filepath.Dir(path))
 	if err != nil {
-		return fmt.Errorf("枚举日志备份失败: %w", err)
+		return i18n.Error("logging.list_backups_failed", "error", err)
 	}
 	prefix := filepath.Base(path) + "."
 	for _, entry := range entries {
@@ -212,17 +214,17 @@ func hasBackup(path string) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("检查日志备份 %q 失败: %w", path, err)
+		return false, i18n.Error("logging.check_backup_failed", "path", strconv.Quote(path), "error", err)
 	}
 	if !info.Mode().IsRegular() {
-		return false, fmt.Errorf("日志备份 %q 不是普通文件", path)
+		return false, i18n.Error("logging.backup_not_regular", "path", strconv.Quote(path))
 	}
 	return true, nil
 }
 
 func removeBackup(path string) error {
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("删除日志备份 %q 失败: %w", path, err)
+		return i18n.Error("logging.delete_backup_failed", "path", strconv.Quote(path), "error", err)
 	}
 	return nil
 }

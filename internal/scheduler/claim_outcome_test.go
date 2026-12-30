@@ -80,8 +80,8 @@ func TestRequestErrorDoesNotRepeatWithheldWarning(t *testing.T) {
 		advanceClock(20 * time.Minute)
 
 		assertClaimState(t, scheduler, backend, 3, false)
-		assertLogCount(t, logs, 1, "level=WARN", "认领掉宝失败")
-		assertLogCount(t, logs, 1, "level=WARN", "Twitch 未发放掉宝")
+		assertLogCount(t, logs, 1, "level=WARN", "scheduler.claim_failed")
+		assertLogCount(t, logs, 1, "level=WARN", "scheduler.claim_withheld")
 	})
 }
 

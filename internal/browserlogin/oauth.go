@@ -3,16 +3,16 @@ package browserlogin
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"net/url"
 	"strings"
 	"twitchdropsminergo/internal/httpclient"
+	"twitchdropsminergo/internal/i18n"
 )
 
 func loginURL() (string, string, error) {
 	nonce := make([]byte, 32)
 	if _, err := rand.Read(nonce); err != nil {
-		return "", "", errors.New("生成授权校验码失败")
+		return "", "", i18n.Error("browserlogin.generate_state_failed")
 	}
 	state := hex.EncodeToString(nonce)
 	redirect := url.Values{"client_id": {httpclient.AndroidAppClient.ClientID}, "redirect_uri": {"https://www.twitch.tv/"}, "response_type": {"token"}, "state": {state}}
@@ -32,30 +32,30 @@ func callbackToken(raw, state string) (string, error) {
 	}
 	query, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
-		return "", errors.New("授权回调格式无效")
+		return "", i18n.Error("browserlogin.callback_malformed")
 	}
 	if query.Get("error") != "" {
 		if len(query["state"]) != 1 || query.Get("state") != state {
-			return "", errors.New("授权校验码不匹配，请重新登录")
+			return "", i18n.Error("browserlogin.state_mismatch")
 		}
-		return "", errors.New("本次 Twitch 授权未获批准")
+		return "", i18n.Error("browserlogin.authorization_denied")
 	}
 	values, err := url.ParseQuery(u.Fragment)
 	if err != nil {
-		return "", errors.New("授权回调格式无效")
+		return "", i18n.Error("browserlogin.callback_malformed")
 	}
 	if values.Get("access_token") == "" && values.Get("error") == "" {
 		return "", nil
 	}
 	if len(values["state"]) != 1 || values.Get("state") != state {
-		return "", errors.New("授权校验码不匹配，请重新登录")
+		return "", i18n.Error("browserlogin.state_mismatch")
 	}
 	if values.Get("error") != "" {
-		return "", errors.New("本次 Twitch 授权未获批准")
+		return "", i18n.Error("browserlogin.authorization_denied")
 	}
 	token := values.Get("access_token")
 	if len(values["access_token"]) != 1 || token == "" || strings.ContainsFunc(token, func(r rune) bool { return r < '!' || r > '~' }) || !strings.EqualFold(values.Get("token_type"), "bearer") {
-		return "", errors.New("授权回调缺少有效令牌")
+		return "", i18n.Error("browserlogin.token_missing")
 	}
 	return token, nil
 }

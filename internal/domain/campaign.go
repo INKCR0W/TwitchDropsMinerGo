@@ -1,10 +1,12 @@
 package domain
 
 import (
-	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 type CampaignSpec struct {
@@ -66,10 +68,10 @@ func NewCampaign(spec CampaignSpec) (*DropsCampaign, error) {
 
 	for _, dropSpec := range spec.Drops {
 		if dropSpec.ID == "" {
-			return nil, fmt.Errorf("drop id 不能为空")
+			return nil, i18n.Error("domain.drop_id_required")
 		}
 		if _, exists := campaign.TimedDrops[dropSpec.ID]; exists {
-			return nil, fmt.Errorf("drop id %q 重复", dropSpec.ID)
+			return nil, i18n.Error("domain.drop_id_duplicated", "drop_id", strconv.Quote(dropSpec.ID))
 		}
 
 		drop := &TimedDrop{
@@ -115,20 +117,20 @@ func (c *DropsCampaign) validatePreconditions() error {
 	visit = func(dropID string) error {
 		switch state[dropID] {
 		case visiting:
-			return fmt.Errorf("drop precondition 存在循环: %s", dropID)
+			return i18n.Error("domain.precondition_cycle", "drop_id", dropID)
 		case visited:
 			return nil
 		}
 
 		drop := c.TimedDrops[dropID]
 		if drop == nil {
-			return fmt.Errorf("drop precondition %q 不存在", dropID)
+			return i18n.Error("domain.precondition_missing", "precondition_id", strconv.Quote(dropID))
 		}
 
 		state[dropID] = visiting
 		for _, preconditionID := range drop.PreconditionDropIDs {
 			if _, ok := c.TimedDrops[preconditionID]; !ok {
-				return fmt.Errorf("drop %q 的 precondition %q 不存在", dropID, preconditionID)
+				return i18n.Error("domain.drop_precondition_missing", "drop_id", strconv.Quote(dropID), "precondition_id", strconv.Quote(preconditionID))
 			}
 			if err := visit(preconditionID); err != nil {
 				return err

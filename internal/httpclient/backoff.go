@@ -1,10 +1,11 @@
 package httpclient
 
 import (
-	"fmt"
 	"math"
 	"math/rand"
 	"time"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 type BackoffConfig struct {
@@ -31,13 +32,13 @@ type ExponentialBackoff struct {
 
 func NewExponentialBackoff(config BackoffConfig) (*ExponentialBackoff, error) {
 	if config.Base <= 1 {
-		return nil, fmt.Errorf("退避基数必须大于 1")
+		return nil, i18n.Error("httpclient.backoff_base_too_small")
 	}
 	if config.Variance < 0 {
-		return nil, fmt.Errorf("退避抖动不能小于 0")
+		return nil, i18n.Error("httpclient.backoff_variance_negative")
 	}
 	if config.Maximum <= 0 {
-		return nil, fmt.Errorf("最大退避时间必须大于 0")
+		return nil, i18n.Error("httpclient.backoff_maximum_not_positive")
 	}
 
 	return &ExponentialBackoff{

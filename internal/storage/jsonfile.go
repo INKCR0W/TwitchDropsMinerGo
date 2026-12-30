@@ -3,13 +3,15 @@ package storage
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
-var ErrCorrupt = errors.New("JSON 文件已损坏或无法解析")
+var ErrCorrupt = i18n.Error("storage.file_corrupt")
 
 type JSONFile[T any] struct {
 	path     string
@@ -46,11 +48,11 @@ func LoadJSONFile[T any](path string, defaults T) (T, error) {
 		}
 
 		var zero T
-		return zero, fmt.Errorf("读取 JSON 文件失败: %w", err)
+		return zero, i18n.Error("storage.read_failed", "error", err)
 	}
 
 	if err := json.Unmarshal(data, &value); err != nil {
-		parseErr := fmt.Errorf("解析 JSON 文件 %q 失败: %w", sourcePath, err)
+		parseErr := i18n.Error("storage.parse_failed", "path", strconv.Quote(sourcePath), "error", err)
 		var zero T
 		backupPath := backupPathFor(path)
 		if sourcePath == backupPath {
@@ -62,14 +64,14 @@ func LoadJSONFile[T any](path string, defaults T) (T, error) {
 			return zero, errors.Join(ErrCorrupt, parseErr)
 		}
 		if backupErr != nil {
-			return zero, errors.Join(parseErr, fmt.Errorf("读取 JSON 备份失败: %w", backupErr))
+			return zero, errors.Join(parseErr, i18n.Error("storage.read_backup_failed", "error", backupErr))
 		}
 		value, backupErr = snapshotDefaults(defaults)
 		if backupErr != nil {
 			return value, backupErr
 		}
 		if backupErr := json.Unmarshal(backupData, &value); backupErr != nil {
-			return zero, errors.Join(ErrCorrupt, parseErr, fmt.Errorf("解析 JSON 文件 %q 失败: %w", backupPath, backupErr))
+			return zero, errors.Join(ErrCorrupt, parseErr, i18n.Error("storage.parse_failed", "path", strconv.Quote(backupPath), "error", backupErr))
 		}
 		return value, nil
 	}
@@ -81,10 +83,10 @@ func snapshotDefaults[T any](defaults T) (T, error) {
 	var value, zero T
 	data, err := json.Marshal(defaults)
 	if err != nil {
-		return zero, fmt.Errorf("序列化 JSON 默认值失败: %w", err)
+		return zero, i18n.Error("storage.encode_defaults_failed", "error", err)
 	}
 	if err := json.Unmarshal(data, &value); err != nil {
-		return zero, fmt.Errorf("解析 JSON 默认值失败: %w", err)
+		return zero, i18n.Error("storage.decode_defaults_failed", "error", err)
 	}
 	return value, nil
 }
@@ -92,7 +94,7 @@ func snapshotDefaults[T any](defaults T) (T, error) {
 func MarshalJSONFile(value any) ([]byte, error) {
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
-		return nil, fmt.Errorf("序列化 JSON 失败: %w", err)
+		return nil, i18n.Error("storage.encode_failed", "error", err)
 	}
 	return append(data, '\n'), nil
 }
@@ -106,7 +108,7 @@ func SaveJSONFile(path string, value any) error {
 func saveJSONFile(path string, value any, replace func(tempPath, path string) error, syncDirectory func(string) error) error {
 	directory := filepath.Dir(path)
 	if err := os.MkdirAll(directory, 0o755); err != nil {
-		return fmt.Errorf("创建目录失败: %w", err)
+		return i18n.Error("storage.create_directory_failed", "error", err)
 	}
 
 	data, err := MarshalJSONFile(value)
@@ -116,7 +118,7 @@ func saveJSONFile(path string, value any, replace func(tempPath, path string) er
 
 	tempFile, err := os.CreateTemp(directory, filepath.Base(path)+".*.tmp")
 	if err != nil {
-		return fmt.Errorf("创建临时文件失败: %w", err)
+		return i18n.Error("storage.create_temp_failed", "error", err)
 	}
 
 	tempPath := tempFile.Name()
@@ -126,16 +128,16 @@ func saveJSONFile(path string, value any, replace func(tempPath, path string) er
 
 	if _, err := tempFile.Write(data); err != nil {
 		_ = tempFile.Close()
-		return fmt.Errorf("写入临时文件失败: %w", err)
+		return i18n.Error("storage.write_temp_failed", "error", err)
 	}
 
 	if err := tempFile.Sync(); err != nil {
 		_ = tempFile.Close()
-		return fmt.Errorf("同步临时文件失败: %w", err)
+		return i18n.Error("storage.sync_temp_failed", "error", err)
 	}
 
 	if err := tempFile.Close(); err != nil {
-		return fmt.Errorf("关闭临时文件失败: %w", err)
+		return i18n.Error("storage.close_temp_failed", "error", err)
 	}
 
 	if err := replace(tempPath, path); err != nil {
@@ -143,7 +145,7 @@ func saveJSONFile(path string, value any, replace func(tempPath, path string) er
 	}
 
 	if err := syncDirectory(directory); err != nil {
-		slog.Warn("JSON 文件已替换，目录同步失败，断电持久性未确认", "path", path, "directory", directory, "error", err)
+		slog.Warn("storage.sync_directory_failed", "path", path, "directory", directory, "error", err)
 	}
 
 	return nil
@@ -161,14 +163,14 @@ func replaceWithBackup(tempPath, path string) error {
 
 	// 主文件完好时不会读取备份，没清掉的由下次保存删除
 	if err := os.Remove(backupPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		slog.Warn("JSON 文件已替换，旧备份没能清理", "path", backupPath, "error", err)
+		slog.Warn("storage.cleanup_backup_failed", "path", backupPath, "error", err)
 	}
 	return nil
 }
 
 func replaceDirectly(tempPath, path string) error {
 	if err := os.Rename(tempPath, path); err != nil {
-		return fmt.Errorf("替换 JSON 文件失败: %w", err)
+		return i18n.Error("storage.replace_failed", "error", err)
 	}
 	return nil
 }
@@ -176,7 +178,7 @@ func replaceDirectly(tempPath, path string) error {
 func replaceFromTemp(tempPath, path, backupPath string) error {
 	if replaceErr := replaceDirectly(tempPath, path); replaceErr != nil {
 		if restoreErr := restoreFromBackup(path, backupPath); restoreErr != nil {
-			return errors.Join(replaceErr, fmt.Errorf("恢复 JSON 备份失败: %w", restoreErr))
+			return errors.Join(replaceErr, i18n.Error("storage.restore_backup_failed", "error", restoreErr))
 		}
 		return replaceErr
 	}
@@ -214,15 +216,15 @@ func rotateToBackup(path string, backupPath string) error {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
-		return fmt.Errorf("检查现有文件失败: %w", err)
+		return i18n.Error("storage.check_existing_failed", "error", err)
 	}
 
 	if err := os.Remove(backupPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("删除旧备份失败: %w", err)
+		return i18n.Error("storage.remove_old_backup_failed", "error", err)
 	}
 
 	if err := os.Rename(path, backupPath); err != nil {
-		return fmt.Errorf("创建备份文件失败: %w", err)
+		return i18n.Error("storage.create_backup_failed", "error", err)
 	}
 
 	return nil
@@ -237,7 +239,7 @@ func restoreFromBackup(path string, backupPath string) error {
 	}
 
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("删除恢复目标失败: %w", err)
+		return i18n.Error("storage.remove_restore_target_failed", "error", err)
 	}
 	return os.Rename(backupPath, path)
 }

@@ -1,13 +1,14 @@
 package logging
 
 import (
-	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"twitchdropsminergo/internal/config"
+	"twitchdropsminergo/internal/i18n"
 )
 
 func New(settings config.LoggingSettings, logFile string) (*slog.Logger, func() error, error) {
@@ -20,12 +21,12 @@ func New(settings config.LoggingSettings, logFile string) (*slog.Logger, func() 
 	closeFn := func() error { return nil }
 	if settings.FileEnabled {
 		if err := os.MkdirAll(filepath.Dir(logFile), 0o755); err != nil {
-			return nil, nil, fmt.Errorf("创建日志目录失败: %w", err)
+			return nil, nil, i18n.Error("logging.create_dir_failed", "error", err)
 		}
 
 		file, err := newRotatingFile(logFile, settings.MaxSizeBytes, settings.MaxBackups)
 		if err != nil {
-			return nil, nil, fmt.Errorf("打开日志文件失败: %w", err)
+			return nil, nil, i18n.Error("logging.open_failed", "error", err)
 		}
 
 		writer = &logOutput{stdout: os.Stdout, file: file, stderr: os.Stderr}
@@ -45,7 +46,7 @@ func New(settings config.LoggingSettings, logFile string) (*slog.Logger, func() 
 		handler = slog.NewTextHandler(writer, options)
 	}
 
-	return slog.New(handler), closeFn, nil
+	return slog.New(i18n.NewHandler(handler)), closeFn, nil
 }
 
 func parseLevel(level string) (slog.Level, error) {
@@ -59,6 +60,6 @@ func parseLevel(level string) (slog.Level, error) {
 	case "error":
 		return slog.LevelError, nil
 	default:
-		return 0, fmt.Errorf("日志级别 %q 不受支持", level)
+		return 0, i18n.Error("logging.level_unsupported", "level", strconv.Quote(level))
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"twitchdropsminergo/internal/domain"
+	"twitchdropsminergo/internal/i18n"
 )
 
 func parseGame(data map[string]any) *domain.Game {
@@ -37,7 +38,7 @@ func firstNonEmpty(values ...string) string {
 func asMap(value any, label string) (map[string]any, error) {
 	mapValue, ok := value.(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("%s 不是对象", label)
+		return nil, i18n.Error("scheduler.not_object", "name", label)
 	}
 	return mapValue, nil
 }
@@ -53,7 +54,7 @@ func optionalMap(value any) map[string]any {
 func mapFromMap(source map[string]any, key string) (map[string]any, error) {
 	value, ok := source[key]
 	if !ok {
-		return nil, fmt.Errorf("缺少字段 %q", key)
+		return nil, i18n.Error("scheduler.field_missing", "name", strconv.Quote(key))
 	}
 	return asMap(value, key)
 }
@@ -65,7 +66,7 @@ func sliceFromMap(source map[string]any, key string) ([]any, error) {
 	}
 	sliceValue, ok := value.([]any)
 	if !ok {
-		return nil, fmt.Errorf("%s 不是数组", key)
+		return nil, i18n.Error("scheduler.not_array", "name", key)
 	}
 	return sliceValue, nil
 }

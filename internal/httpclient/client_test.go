@@ -196,7 +196,7 @@ func TestClientLogsRetryDetailsWithoutQueryString(t *testing.T) {
 	}
 
 	logs := logBuffer.String()
-	if !strings.Contains(logs, "HTTP 请求失败，准备退避重试") {
+	if !strings.Contains(logs, "httpclient.request_failed_retrying") {
 		t.Fatalf("缺少重试日志: %q", logs)
 	}
 	if !strings.Contains(logs, "status_code=502") {

@@ -25,7 +25,7 @@ func (s *Scheduler) logDropOverviewLocked(campaign *domain.DropsCampaign, drop *
 	s.announcedProgressDropIDs[drop.ID] = struct{}{}
 
 	s.logger.Info(
-		"开始挂新掉落",
+		"scheduler.drop_started",
 		"game", gameName(campaign.Game),
 		"campaign", campaign.Name,
 		"drop", drop.Name,
@@ -84,7 +84,7 @@ func (s *Scheduler) logWantedGamesUpdate(previous []domain.Game, current []domai
 	}
 
 	s.logger.Info(
-		"规划挂游戏列表已更新",
+		"scheduler.wanted_list_updated",
 		"wanted_game_count", len(current),
 		"wanted_games", formatGameNames(current),
 	)
@@ -92,7 +92,7 @@ func (s *Scheduler) logWantedGamesUpdate(previous []domain.Game, current []domai
 		if gameInList(game, current) {
 			continue
 		}
-		s.logger.Info("游戏已移出规划列表", "game", gameName(game))
+		s.logger.Info("scheduler.game_unwanted", "game", gameName(game))
 	}
 	s.logSkippedPriorityGames()
 }
@@ -118,7 +118,7 @@ func (s *Scheduler) logNoWatchableChannel(channels []domain.Channel) {
 	}
 
 	s.logger.Info(
-		"当前没有可观看的频道",
+		"scheduler.no_watchable_channel",
 		"channel_count", total,
 		"online", online,
 		"offline", offline,
@@ -137,7 +137,7 @@ func (s *Scheduler) logChannelsFetchSummary(channels []domain.Channel) {
 		}
 	}
 	s.logger.Info(
-		"频道抓取完成",
+		"scheduler.channels_fetched",
 		"acl_channel_count", aclCount,
 		"directory_channel_count", len(channels)-aclCount,
 		"total_channel_count", len(channels),

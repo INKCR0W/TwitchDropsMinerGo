@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"twitchdropsminergo/internal/httpclient"
+	"twitchdropsminergo/internal/i18n"
 )
 
 const (
@@ -75,7 +76,7 @@ type BatchResult struct {
 
 func NewClient(options ClientOptions) (*Client, error) {
 	if options.HTTPClient == nil {
-		return nil, fmt.Errorf("GQL HTTP 客户端不能为空")
+		return nil, i18n.Error("gql.http_client_required")
 	}
 
 	clientInfo := options.ClientInfo
@@ -159,7 +160,7 @@ func (c *Client) DoBatch(ctx context.Context, operations []Operation) ([]BatchRe
 
 func (c *Client) do(ctx context.Context, operations []Operation, single bool) ([]BatchResult, error) {
 	if c == nil {
-		return nil, fmt.Errorf("GQL 客户端未初始化")
+		return nil, i18n.Error("gql.client_not_initialized")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -170,7 +171,7 @@ func (c *Client) do(ctx context.Context, operations []Operation, single bool) ([
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return nil, fmt.Errorf("序列化 GQL 请求失败: %w", err)
+		return nil, i18n.Error("gql.encode_request_failed", "error", err)
 	}
 
 	backoff, err := httpclient.NewExponentialBackoff(c.backoff)
@@ -189,7 +190,7 @@ func (c *Client) do(ctx context.Context, operations []Operation, single bool) ([
 
 		if response.StatusCode == http.StatusTooManyRequests {
 			if attempt >= c.maxAttempts {
-				return nil, &RequestError{Message: fmt.Sprintf("GQL 请求被限流(429)，重试 %d 次仍失败", c.maxAttempts)}
+				return nil, &RequestError{Message: i18n.T("gql.rate_limited", "attempts", c.maxAttempts)}
 			}
 			delay := backoff.Next()
 			if retryAfter := retryAfterDelay(response.Header); retryAfter > delay {
@@ -201,7 +202,7 @@ func (c *Client) do(ctx context.Context, operations []Operation, single bool) ([
 			continue
 		}
 		if response.StatusCode != http.StatusOK {
-			return nil, &RequestError{Message: fmt.Sprintf("GQL 请求失败: HTTP %d: %.200s", response.StatusCode, response.Body)}
+			return nil, &RequestError{Message: i18n.T("gql.request_failed", "status", response.StatusCode, "body", fmt.Sprintf("%.200s", response.Body))}
 		}
 
 		var responses []Response
@@ -213,7 +214,7 @@ func (c *Client) do(ctx context.Context, operations []Operation, single bool) ([
 			responses = []Response{parsed}
 		} else {
 			if err := json.Unmarshal(response.Body, &responses); err != nil {
-				return nil, fmt.Errorf("解析 GQL 响应失败: %w", err)
+				return nil, i18n.Error("gql.decode_response_failed", "error", err)
 			}
 			if err := validateBatchResponses(operations, responses); err != nil {
 				return nil, err
@@ -256,7 +257,7 @@ func (c *Client) buildHeaders(ctx context.Context) (http.Header, error) {
 
 	extraHeaders, err := c.headersProvider(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("构造 GQL 请求头失败: %w", err)
+		return nil, i18n.Error("gql.build_headers_failed", "error", err)
 	}
 	for key, values := range extraHeaders {
 		headers.Del(key)

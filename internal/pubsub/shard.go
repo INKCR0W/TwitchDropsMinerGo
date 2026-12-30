@@ -82,7 +82,7 @@ func (s *shard) dispatchLoop(ctx context.Context, events <-chan Event) {
 				continue
 			}
 			if err := handler(ctx, event); err != nil && ctx.Err() == nil {
-				s.manager.logger.Warn("处理 PubSub 事件失败", "shard", s.index, "topic", event.Topic.Key(), "error", err)
+				s.manager.logger.Warn("pubsub.handle_event_failed", "shard", s.index, "topic", event.Topic.Key(), "error", err)
 			}
 		}
 	}

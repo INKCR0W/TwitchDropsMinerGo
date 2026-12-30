@@ -2,7 +2,6 @@ package watch
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -12,6 +11,7 @@ import (
 	"twitchdropsminergo/internal/domain"
 	"twitchdropsminergo/internal/gql"
 	"twitchdropsminergo/internal/httpclient"
+	"twitchdropsminergo/internal/i18n"
 )
 
 // 心跳由外层循环每 20 秒重来一次，单个请求反复重试只会拖住换台
@@ -23,13 +23,13 @@ const (
 // SendWatch 完成一次心跳。播放接口说直播已结束时把频道置离线，明确不让播放时返回 ErrPlaybackRefused
 func (t *Tracker) SendWatch(ctx context.Context, channelID int64) (bool, error) {
 	if t == nil {
-		return false, fmt.Errorf("watch 跟踪器未初始化")
+		return false, i18n.Error("watch.tracker_not_initialized")
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := t.authState.Validate(ctx); err != nil {
-		return false, fmt.Errorf("校验 watch 认证状态失败: %w", err)
+		return false, i18n.Error("watch.validate_auth_failed", "error", err)
 	}
 	channel, ok := t.Channel(channelID)
 	if !ok {
@@ -54,16 +54,16 @@ func (t *Tracker) SendWatch(ctx context.Context, channelID int64) (bool, error) 
 		if ctx.Err() == nil {
 			t.setStreamPlaylistURL(channel, "")
 		}
-		return false, fmt.Errorf("获取视频分片列表失败: %w", err)
+		return false, i18n.Error("watch.fetch_segment_list_failed", "error", err)
 	}
 	if response.StatusCode != http.StatusOK {
 		t.setStreamPlaylistURL(channel, "")
-		return false, statusError("获取视频分片列表失败", response.StatusCode)
+		return false, statusError("watch.segment_list_bad_status", response.StatusCode)
 	}
 	chunks, err := parsePlaylistURLs(response.Text(), playlistURL)
 	if err != nil {
 		t.setStreamPlaylistURL(channel, "")
-		return false, fmt.Errorf("解析视频分片列表失败: %w", err)
+		return false, i18n.Error("watch.parse_segment_list_failed", "error", err)
 	}
 	for _, chunkURL := range chunks {
 		response, err := t.httpClient.Do(ctx, httpclient.Request{
@@ -75,11 +75,11 @@ func (t *Tracker) SendWatch(ctx context.Context, channelID int64) (bool, error) 
 			if ctx.Err() == nil {
 				t.setStreamPlaylistURL(channel, "")
 			}
-			return false, fmt.Errorf("发送视频分片 HEAD 请求失败: %w", err)
+			return false, i18n.Error("watch.send_segment_head_failed", "error", err)
 		}
 		if response.StatusCode != http.StatusOK {
 			t.setStreamPlaylistURL(channel, "")
-			return false, statusError("视频分片 HEAD 请求失败", response.StatusCode)
+			return false, statusError("watch.segment_head_bad_status", response.StatusCode)
 		}
 	}
 	return true, nil
@@ -97,21 +97,21 @@ func (t *Tracker) fetchStreamPlaylistURL(ctx context.Context, channel domain.Cha
 
 	operation, err := gql.MustLookup(gql.OperationPlaybackAccessToken).WithVariables(map[string]any{"login": channel.Login})
 	if err != nil {
-		return "", fmt.Errorf("构造播放凭据请求失败: %w", err)
+		return "", i18n.Error("watch.build_playback_token_request_failed", "error", err)
 	}
 	tokenCtx, cancel := context.WithTimeout(ctx, playbackTokenTimeout)
 	defer cancel()
 	response, err := t.gqlClient.Do(tokenCtx, operation)
 	if gql.IsIncomplete(err, "streamPlaybackAccessToken.value", "streamPlaybackAccessToken.signature") {
-		return "", fmt.Errorf("获取播放凭据失败: %w", err)
+		return "", i18n.Error("watch.fetch_playback_token_failed", "error", err)
 	}
 	token, err := nestedMap(response.Data, "data", "streamPlaybackAccessToken")
 	if err != nil {
-		return "", fmt.Errorf("解析播放凭据失败: %w", err)
+		return "", i18n.Error("watch.parse_playback_token_failed", "error", err)
 	}
 	value, signature := stringValue(token, "value"), stringValue(token, "signature")
 	if value == "" || signature == "" {
-		return "", fmt.Errorf("播放凭据缺少 value 或 signature")
+		return "", i18n.Error("watch.playback_token_incomplete")
 	}
 	query := url.Values{"sig": {signature}, "token": {value}}
 	masterURL := "https://usher.ttvnw.net/api/channel/hls/" + url.PathEscape(channel.Login) + ".m3u8?" + query.Encode()
@@ -121,17 +121,17 @@ func (t *Tracker) fetchStreamPlaylistURL(ctx context.Context, channel domain.Cha
 		MaxAttempts: watchRequestMaxAttempts,
 	})
 	if err != nil {
-		return "", fmt.Errorf("获取直播播放列表失败: %w", err)
+		return "", i18n.Error("watch.fetch_stream_playlist_failed", "error", err)
 	}
 	if master.StatusCode == http.StatusNotFound && t.endBroadcast(channel) {
-		return "", errors.New("播放接口返回 404，直播已结束")
+		return "", i18n.Error("watch.stream_ended")
 	}
 	if master.StatusCode != http.StatusOK {
-		return "", statusError("获取直播播放列表失败", master.StatusCode)
+		return "", statusError("watch.stream_playlist_bad_status", master.StatusCode)
 	}
 	qualities, err := parsePlaylistURLs(master.Text(), masterURL)
 	if err != nil {
-		return "", fmt.Errorf("解析直播播放列表失败: %w", err)
+		return "", i18n.Error("watch.parse_stream_playlist_failed", "error", err)
 	}
 	// 选择最后一个画质，通常是最低画质
 	playlistURL := qualities[len(qualities)-1]
@@ -140,11 +140,11 @@ func (t *Tracker) fetchStreamPlaylistURL(ctx context.Context, channel domain.Cha
 }
 
 // statusError 把播放请求的状态码转成错误，4xx 除限流外都算明确拒绝
-func statusError(action string, status int) error {
+func statusError(messageKey string, status int) error {
 	if status >= 400 && status < 500 && status != http.StatusTooManyRequests {
-		return fmt.Errorf("%s: %w: HTTP %d", action, ErrPlaybackRefused, status)
+		return fmt.Errorf("%s: %w: HTTP %d", i18n.T(messageKey), ErrPlaybackRefused, status)
 	}
-	return fmt.Errorf("%s: HTTP %d", action, status)
+	return fmt.Errorf("%s: HTTP %d", i18n.T(messageKey), status)
 }
 
 // endBroadcast 按下播处理这场直播，只处理一次：之后 Twitch 又说同一场在播，再按下播处理会反复换台
@@ -178,11 +178,11 @@ func (t *Tracker) setStreamPlaylistURL(channel domain.Channel, playlistURL strin
 
 func parsePlaylistURLs(body, playlistURL string) ([]string, error) {
 	if !strings.HasPrefix(strings.TrimSpace(body), "#EXTM3U") {
-		return nil, fmt.Errorf("响应不是 M3U8 播放列表")
+		return nil, i18n.Error("watch.not_m3u8_playlist")
 	}
 	base, err := url.Parse(playlistURL)
 	if err != nil {
-		return nil, fmt.Errorf("播放列表地址无效")
+		return nil, i18n.Error("watch.playlist_url_invalid")
 	}
 	var urls []string
 	for line := range strings.SplitSeq(body, "\n") {
@@ -192,16 +192,16 @@ func parsePlaylistURLs(body, playlistURL string) ([]string, error) {
 		}
 		reference, err := url.Parse(line)
 		if err != nil {
-			return nil, fmt.Errorf("播放列表包含无效地址")
+			return nil, i18n.Error("watch.playlist_entry_invalid")
 		}
 		resolved := base.ResolveReference(reference)
 		if (resolved.Scheme != "https" && resolved.Scheme != "http") || resolved.Host == "" || resolved.User != nil {
-			return nil, fmt.Errorf("播放列表包含不支持的地址")
+			return nil, i18n.Error("watch.playlist_entry_unsupported")
 		}
 		urls = append(urls, resolved.String())
 	}
 	if len(urls) == 0 {
-		return nil, fmt.Errorf("播放列表中没有可请求的地址")
+		return nil, i18n.Error("watch.playlist_empty")
 	}
 	return urls, nil
 }

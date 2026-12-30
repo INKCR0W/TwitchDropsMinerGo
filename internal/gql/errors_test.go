@@ -219,7 +219,7 @@ func TestClientDoBatchLogsExpiredHashOnce(t *testing.T) {
 			t.Errorf("第 %d 个条目应返回 RequestError，实际为 %v", index, result.Err)
 		}
 	}
-	if got := strings.Count(logs.String(), "persisted query hash 已失效"); got != 1 || requests.Load() != 2 {
+	if got := strings.Count(logs.String(), "gql.persisted_query_expired"); got != 1 || requests.Load() != 2 {
 		t.Fatalf("应重试一次后只告警一次: 告警 %d 次，请求 %d 次", got, requests.Load())
 	}
 }

@@ -2,12 +2,12 @@ package inventory
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"twitchdropsminergo/internal/gql"
+	"twitchdropsminergo/internal/i18n"
 )
 
 // progressField 是掉宝所在的字段，进度和领取状态只有库存有
@@ -27,7 +27,7 @@ var campaignFields = map[string][]string{
 	progressField:             gql.FieldPaths(progressField+".*", dropFields...),
 }
 
-var errNoCampaign = errors.New("响应中没有活动")
+var errNoCampaign = i18n.Error("inventory.campaign_not_in_response")
 
 // campaignPart 是一个活动在一次查询中的数据。没查全的字段已从 data 删除，记在 missing 里，查到的 null 仍留在 data
 type campaignPart struct {

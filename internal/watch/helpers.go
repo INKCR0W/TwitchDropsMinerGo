@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"twitchdropsminergo/internal/domain"
+	"twitchdropsminergo/internal/i18n"
 )
 
 func chunkSpecs(specs []channelSpec, size int) [][]channelSpec {
@@ -89,11 +90,11 @@ func nestedMap(root any, label string, path ...string) (map[string]any, error) {
 	for _, part := range path {
 		currentMap, ok := current.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("%s 的父节点不是对象", currentPath)
+			return nil, i18n.Error("watch.parent_not_object", "path", currentPath)
 		}
 		value, exists := currentMap[part]
 		if !exists {
-			return nil, fmt.Errorf("缺少字段 %s.%s", currentPath, part)
+			return nil, i18n.Error("watch.field_missing", "parent", currentPath, "field", part)
 		}
 		currentPath += "." + part
 		current = value
@@ -108,7 +109,7 @@ func nestedMap(root any, label string, path ...string) (map[string]any, error) {
 func asMap(value any, label string) (map[string]any, error) {
 	mapValue, ok := value.(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("%s 不是对象", label)
+		return nil, i18n.Error("watch.not_object", "field", label)
 	}
 	return mapValue, nil
 }
@@ -124,7 +125,7 @@ func optionalMap(value any) map[string]any {
 func asSlice(value any, label string) ([]any, error) {
 	sliceValue, ok := value.([]any)
 	if !ok {
-		return nil, fmt.Errorf("%s 不是数组", label)
+		return nil, i18n.Error("watch.not_array", "field", label)
 	}
 	return sliceValue, nil
 }

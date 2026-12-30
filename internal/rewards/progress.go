@@ -1,11 +1,11 @@
 package rewards
 
 import (
-	"fmt"
 	"strings"
 	"sync"
 	"time"
 
+	"twitchdropsminergo/internal/i18n"
 	"twitchdropsminergo/internal/storage"
 )
 
@@ -32,12 +32,12 @@ type persistedProgress struct {
 func NewFileStore(path string) (*FileStore, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return nil, fmt.Errorf("reward 进度文件路径不能为空")
+		return nil, i18n.Error("rewards.path_required")
 	}
 
 	data, quarantine, err := storage.LoadOrQuarantine(path, persistedProgress{})
 	if err != nil {
-		return nil, fmt.Errorf("加载 reward 进度失败: %w", err)
+		return nil, i18n.Error("rewards.load_failed", "error", err)
 	}
 	if data.Progress == nil {
 		data.Progress = make(map[string]Progress)
@@ -70,16 +70,16 @@ func (s *FileStore) RecordPartialProgress(campaignID string, dropID string, minu
 
 func (s *FileStore) recordProgress(campaignID string, dropID string, minutesWatched int, completed bool, now time.Time, expiresAt time.Time) (Progress, error) {
 	if s == nil {
-		return Progress{}, fmt.Errorf("reward 进度存储未初始化")
+		return Progress{}, i18n.Error("rewards.store_not_initialized")
 	}
 
 	campaignID = strings.TrimSpace(campaignID)
 	dropID = strings.TrimSpace(dropID)
 	if campaignID == "" {
-		return Progress{}, fmt.Errorf("reward campaign id 不能为空")
+		return Progress{}, i18n.Error("rewards.campaign_id_required")
 	}
 	if dropID == "" {
-		return Progress{}, fmt.Errorf("reward drop id 不能为空")
+		return Progress{}, i18n.Error("rewards.drop_id_required")
 	}
 	if minutesWatched < 0 {
 		minutesWatched = 0
@@ -108,7 +108,7 @@ func (s *FileStore) recordProgress(campaignID string, dropID string, minutesWatc
 
 func (s *FileStore) PruneExpired(now time.Time, gracePeriod time.Duration) (int, error) {
 	if s == nil {
-		return 0, fmt.Errorf("reward 进度存储未初始化")
+		return 0, i18n.Error("rewards.store_not_initialized")
 	}
 	if gracePeriod < 0 {
 		gracePeriod = 0
@@ -141,7 +141,7 @@ func (s *FileStore) Flush() error {
 
 func (s *FileStore) flushLocked() error {
 	if err := s.file.Flush(s.data); err != nil {
-		return fmt.Errorf("保存 reward 进度失败: %w", err)
+		return i18n.Error("rewards.save_failed", "error", err)
 	}
 	return nil
 }

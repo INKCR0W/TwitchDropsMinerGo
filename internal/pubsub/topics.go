@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 const (
@@ -69,7 +72,7 @@ type Topic struct {
 
 func NewTopic(category Category, name Name, targetID int64, handler Handler) (Topic, error) {
 	if targetID <= 0 {
-		return Topic{}, fmt.Errorf("topic target_id 必须大于 0")
+		return Topic{}, i18n.Error("pubsub.target_id_not_positive")
 	}
 
 	key, err := TopicKey(category, name, targetID)
@@ -95,12 +98,12 @@ func ChannelTopic(name Name, channelID int64, handler Handler) (Topic, error) {
 func TopicKey(category Category, name Name, targetID int64) (string, error) {
 	prefixes, ok := topicPrefixes[category]
 	if !ok {
-		return "", fmt.Errorf("不支持的 topic 分类 %q", category)
+		return "", i18n.Error("pubsub.unsupported_category", "category", strconv.Quote(string(category)))
 	}
 
 	prefix, ok := prefixes[name]
 	if !ok {
-		return "", fmt.Errorf("分类 %q 不支持 topic %q", category, name)
+		return "", i18n.Error("pubsub.unsupported_topic", "category", strconv.Quote(string(category)), "topic", strconv.Quote(string(name)))
 	}
 
 	return fmt.Sprintf("%s.%d", prefix, targetID), nil

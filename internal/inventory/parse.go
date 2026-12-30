@@ -1,11 +1,12 @@
 package inventory
 
 import (
-	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"twitchdropsminergo/internal/domain"
+	"twitchdropsminergo/internal/i18n"
 )
 
 func buildCampaigns(payload map[string]any, claimedBenefits map[string]time.Time, logger *slog.Logger) ([]*domain.DropsCampaign, error) {
@@ -13,7 +14,7 @@ func buildCampaigns(payload map[string]any, claimedBenefits map[string]time.Time
 	for campaignID, rawCampaign := range payload {
 		campaignData, err := asMap(rawCampaign, "campaign."+campaignID)
 		if err != nil {
-			logger.Warn("跳过无法解析的 campaign", "campaign_id", campaignID, "error", err)
+			logger.Warn("inventory.campaign_skipped", "campaign_id", campaignID, "error", err)
 			continue
 		}
 		if isNilValue(campaignData["game"]) {
@@ -22,7 +23,7 @@ func buildCampaigns(payload map[string]any, claimedBenefits map[string]time.Time
 
 		campaign, err := buildCampaign(campaignData, claimedBenefits)
 		if err != nil {
-			logger.Warn("跳过无法解析的 campaign", "campaign_id", campaignID, "error", err)
+			logger.Warn("inventory.campaign_skipped", "campaign_id", campaignID, "error", err)
 			continue
 		}
 		campaigns = append(campaigns, campaign)
@@ -51,13 +52,13 @@ func buildCampaign(data map[string]any, claimedBenefits map[string]time.Time) (*
 		AllowedChannels:  parseAllowedChannels(data["allow"]),
 	}
 	if spec.ID == "" {
-		return nil, fmt.Errorf("campaign id 不能为空")
+		return nil, i18n.Error("inventory.campaign_id_empty")
 	}
 	if spec.Name == "" {
-		return nil, fmt.Errorf("campaign %q name 不能为空", spec.ID)
+		return nil, i18n.Error("inventory.campaign_name_empty", "campaign_id", strconv.Quote(spec.ID))
 	}
 	if spec.StartsAt.IsZero() || spec.EndsAt.IsZero() {
-		return nil, fmt.Errorf("campaign %q 缺少开始或结束时间", spec.ID)
+		return nil, i18n.Error("inventory.campaign_time_missing", "campaign_id", strconv.Quote(spec.ID))
 	}
 
 	dropValues, err := sliceFromMap(data, "timeBasedDrops")

@@ -2,9 +2,10 @@ package httpclient
 
 import (
 	"context"
-	"fmt"
 	"sync"
 	"time"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 const (
@@ -24,10 +25,10 @@ type WindowLimiter struct {
 
 func NewWindowLimiter(capacity int, window time.Duration) (*WindowLimiter, error) {
 	if capacity <= 0 {
-		return nil, fmt.Errorf("限流容量必须大于 0")
+		return nil, i18n.Error("httpclient.limiter_capacity_not_positive")
 	}
 	if window <= 0 {
-		return nil, fmt.Errorf("限流窗口必须大于 0")
+		return nil, i18n.Error("httpclient.limiter_window_not_positive")
 	}
 
 	return &WindowLimiter{

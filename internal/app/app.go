@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"twitchdropsminergo/internal/config"
+	"twitchdropsminergo/internal/i18n"
 	"twitchdropsminergo/internal/storage"
 )
 
@@ -70,9 +71,9 @@ func New(options Options) (*App, error) {
 		loadedState, err := options.StateStore.Load()
 		if err != nil {
 			if !errors.Is(err, storage.ErrCorrupt) {
-				return nil, fmt.Errorf("加载运行时状态失败: %w", err)
+				return nil, i18n.Error("app.load_state_failed", "error", err)
 			}
-			options.Logger.Warn("运行时状态文件损坏，使用默认状态继续", "error", err)
+			options.Logger.Warn("app.state_file_corrupt", "error", err)
 			loadedState = DefaultRuntimeState()
 		}
 		state = loadedState
@@ -82,7 +83,7 @@ func New(options Options) (*App, error) {
 	if options.Settings != nil {
 		loadedSettings, err := options.Settings.Load()
 		if err != nil {
-			return nil, fmt.Errorf("加载运行配置失败: %w", err)
+			return nil, i18n.Error("app.load_settings_failed", "error", err)
 		}
 		settings = loadedSettings.Clone()
 	}
@@ -99,15 +100,15 @@ func New(options Options) (*App, error) {
 
 func (a *App) Run(ctx context.Context) error {
 	if ctx == nil {
-		return errors.New("运行上下文不能为空")
+		return i18n.Error("app.context_required")
 	}
 
 	if err := a.markStarted(); err != nil {
-		a.logger.Warn("保存启动状态失败，继续运行", "error", err)
+		a.logger.Warn("app.save_started_failed_continuing", "error", err)
 	}
 
 	state := a.RuntimeState()
-	a.logger.Info("服务启动", "run_count", state.RunCount)
+	a.logger.Info("app.service_started", "run_count", state.RunCount)
 
 	<-ctx.Done()
 
@@ -116,11 +117,11 @@ func (a *App) Run(ctx context.Context) error {
 	}
 
 	if err := a.markStopped(); err != nil {
-		a.logger.Warn("保存停止状态失败", "error", err)
+		a.logger.Warn("app.save_stopped_failed", "error", err)
 	}
 
 	state = a.RuntimeState()
-	a.logger.Info("服务停止", "run_count", state.RunCount)
+	a.logger.Info("app.service_stopped", "run_count", state.RunCount)
 	return nil
 }
 
@@ -136,7 +137,7 @@ func (a *App) markStarted() error {
 	a.state.Settings = a.current.Sanitized()
 	a.mu.Unlock()
 
-	return a.saveState("保存启动状态失败")
+	return a.saveState("app.save_started_failed")
 }
 
 func (a *App) markStopped() error {
@@ -147,7 +148,7 @@ func (a *App) markStopped() error {
 	a.state.UpdatedAt = stamp
 	a.mu.Unlock()
 
-	return a.saveState("保存停止状态失败")
+	return a.saveState("app.save_stopped_failed")
 }
 
 func (a *App) RuntimeState() RuntimeState {
@@ -172,7 +173,7 @@ func (a *App) Settings() config.Settings {
 
 func (a *App) UpdateObservation(observation Observation) error {
 	if a == nil {
-		return fmt.Errorf("应用未初始化")
+		return i18n.Error("app.uninitialized")
 	}
 
 	normalized := observation.normalized(a.Settings())
@@ -196,12 +197,12 @@ func (a *App) UpdateObservation(observation Observation) error {
 	if !shouldSave {
 		return nil
 	}
-	return a.saveState("保存运行时观察快照失败")
+	return a.saveState("app.save_observation_failed")
 }
 
 func (a *App) RecordFailure(err error) error {
 	if a == nil {
-		return fmt.Errorf("应用未初始化")
+		return i18n.Error("app.uninitialized")
 	}
 	if err == nil {
 		return nil
@@ -215,7 +216,7 @@ func (a *App) RecordFailure(err error) error {
 	a.state.Settings = a.current.Sanitized()
 	a.mu.Unlock()
 
-	return a.saveState("保存失败状态失败")
+	return a.saveState("app.save_failure_failed")
 }
 
 func (a *App) saveState(action string) error {
@@ -227,7 +228,7 @@ func (a *App) saveState(action string) error {
 	// 在取得保存顺序后读取当前状态，避免较早的请求晚到而写回旧快照
 	state := a.RuntimeState()
 	if err := a.stateStore.Save(state); err != nil {
-		return fmt.Errorf("%s: %w", action, err)
+		return fmt.Errorf("%s: %w", i18n.T(action), err)
 	}
 	return nil
 }

@@ -8,7 +8,7 @@ import (
 	"twitchdropsminergo/internal/domain"
 )
 
-const skippedGameMessage = "优先游戏没有挂"
+const skippedGameMessage = "scheduler.priority_game_skipped_"
 
 type campaignChange func(*domain.CampaignSpec)
 
@@ -86,17 +86,17 @@ func TestPlanningExplainsSkippedPriorityGame(t *testing.T) {
 		"未关联": {
 			modes:     allModes,
 			campaigns: []*domain.DropsCampaign{rustCampaign(t, "kickoff", unlinked)},
-			want:      []string{"level=WARN", "关联游戏账号", "campaign=kickoff", "link_url=https://example.com/kickoff", "ends_at=2026-04-13T08:00:00.000Z"},
+			want:      []string{"level=WARN", "scheduler.priority_game_skipped_unlinked", "campaign=kickoff", "link_url=https://example.com/kickoff", "ends_at=2026-04-13T08:00:00.000Z"},
 		},
 		"未关联的活动还没开始": {
 			modes:     allModes,
 			campaigns: []*domain.DropsCampaign{rustCampaign(t, "kickoff", unlinked, upcoming)},
-			want:      []string{"level=WARN", "关联游戏账号", "campaign=kickoff"},
+			want:      []string{"level=WARN", "scheduler.priority_game_skipped_unlinked", "campaign=kickoff"},
 		},
 		"徽章活动没开开关": {
 			modes:     allModes,
 			campaigns: []*domain.DropsCampaign{rustCampaign(t, "badge", unlinked, withBadge)},
-			want:      []string{"level=WARN", "settings.json", "enable_badges_emotes", "campaign=badge", "ends_at="},
+			want:      []string{"level=WARN", "scheduler.priority_game_skipped_badges_disabled", "campaign=badge", "ends_at="},
 		},
 		"徽章活动开了开关": {
 			modes:     allModes,
@@ -106,22 +106,22 @@ func TestPlanningExplainsSkippedPriorityGame(t *testing.T) {
 		"已挂完": {
 			modes:     allModes,
 			campaigns: []*domain.DropsCampaign{rustCampaign(t, "kickoff", claimed)},
-			want:      []string{"level=INFO", "已挂完"},
+			want:      []string{"level=INFO", "scheduler.priority_game_skipped_nothing_left"},
 		},
 		"未关联但已挂完": {
 			modes:     allModes,
 			campaigns: []*domain.DropsCampaign{rustCampaign(t, "kickoff", unlinked, claimed)},
-			want:      []string{"level=INFO", "已挂完"},
+			want:      []string{"level=INFO", "scheduler.priority_game_skipped_nothing_left"},
 		},
 		"来不及挂完": {
 			modes:     smartOnly,
 			campaigns: []*domain.DropsCampaign{rustCampaign(t, "kickoff", tooLate)},
-			want:      []string{"level=INFO", "剩余时间不够", "smart_balance", "campaign=kickoff"},
+			want:      []string{"level=INFO", "scheduler.priority_game_skipped_too_late", "campaign=kickoff"},
 		},
 		"未关联且来不及挂完": {
 			modes:     smartOnly,
 			campaigns: []*domain.DropsCampaign{rustCampaign(t, "kickoff", unlinked, tooLate)},
-			want:      []string{"level=INFO", "剩余时间不够"},
+			want:      []string{"level=INFO", "scheduler.priority_game_skipped_too_late"},
 		},
 		"其他模式不因来不及而跳过": {
 			modes:     []config.PriorityMode{config.PriorityOnly, config.EndingSoonest, config.LowAvailabilityFirst},
@@ -130,7 +130,7 @@ func TestPlanningExplainsSkippedPriorityGame(t *testing.T) {
 		"活动还没开始": {
 			modes:     allModes,
 			campaigns: []*domain.DropsCampaign{rustCampaign(t, "kickoff", upcoming)},
-			want:      []string{"level=INFO", "还没开放", "campaign=kickoff", "starts_at=2026-04-11T09:00:00.000Z"},
+			want:      []string{"level=INFO", "scheduler.priority_game_skipped_not_open", "campaign=kickoff", "starts_at=2026-04-11T09:00:00.000Z"},
 		},
 		"下一批掉宝还没开放": {
 			modes: allModes,
@@ -138,27 +138,27 @@ func TestPlanningExplainsSkippedPriorityGame(t *testing.T) {
 				rustCampaign(t, "much-later", openBetween(40*time.Hour, 48*time.Hour)),
 				rustCampaign(t, "weekly", claimed, withLaterDrops(30*time.Hour, 6*time.Hour, 20*time.Hour)),
 			},
-			want: []string{"level=INFO", "还没开放", "campaign=weekly", "starts_at=2026-04-11T14:00:00.000Z"},
+			want: []string{"level=INFO", "scheduler.priority_game_skipped_not_open", "campaign=weekly", "starts_at=2026-04-11T14:00:00.000Z"},
 		},
 		"只有订阅才能拿的掉宝": {
 			modes:     allModes,
 			campaigns: []*domain.DropsCampaign{rustCampaign(t, "sub", func(spec *domain.CampaignSpec) { spec.Drops[0].RequiredMinutes = 0 })},
-			want:      []string{"level=INFO", "等待领取", "需要订阅"},
+			want:      []string{"level=INFO", "scheduler.priority_game_skipped_nothing_left"},
 		},
 		"没有活动": {
 			modes: allModes,
-			want:  []string{"level=INFO", "没有查到可挂的活动", "游戏名"},
+			want:  []string{"level=INFO", "scheduler.priority_game_skipped_no_campaign"},
 		},
 		"活动已结束": {
 			modes:     allModes,
 			campaigns: []*domain.DropsCampaign{rustCampaign(t, "ended", openBetween(-2*time.Hour, -time.Hour))},
-			want:      []string{"level=INFO", "没有查到可挂的活动"},
+			want:      []string{"level=INFO", "scheduler.priority_game_skipped_no_campaign"},
 		},
 		"同时在排除列表": {
 			modes:     allModes,
 			exclude:   []string{"RUST"},
 			campaigns: []*domain.DropsCampaign{rustCampaign(t, "kickoff")},
-			want:      []string{"level=WARN", "settings.json", "exclude"},
+			want:      []string{"level=WARN", "scheduler.priority_game_skipped_excluded"},
 		},
 		"多个活动时先说未关联": {
 			modes: allModes,
@@ -169,7 +169,7 @@ func TestPlanningExplainsSkippedPriorityGame(t *testing.T) {
 				rustCampaign(t, "kickoff", unlinked),
 				rustCampaign(t, "upcoming", upcoming),
 			},
-			want: []string{"level=WARN", "关联游戏账号", "campaign=kickoff"},
+			want: []string{"level=WARN", "scheduler.priority_game_skipped_unlinked", "campaign=kickoff"},
 		},
 		"多个活动时先说没开开关": {
 			modes: smartOnly,
@@ -177,7 +177,7 @@ func TestPlanningExplainsSkippedPriorityGame(t *testing.T) {
 				rustCampaign(t, "too-late", tooLate),
 				rustCampaign(t, "badge", withBadge),
 			},
-			want: []string{"level=WARN", "enable_badges_emotes"},
+			want: []string{"level=WARN", "scheduler.priority_game_skipped_badges_disabled"},
 		},
 		"当前活动来不及挂完，下个还没开始": {
 			modes: smartOnly,
@@ -185,7 +185,7 @@ func TestPlanningExplainsSkippedPriorityGame(t *testing.T) {
 				rustCampaign(t, "upcoming", upcoming),
 				rustCampaign(t, "too-late", tooLate),
 			},
-			want: []string{"level=INFO", "剩余时间不够", "campaign=too-late"},
+			want: []string{"level=INFO", "scheduler.priority_game_skipped_too_late", "campaign=too-late"},
 		},
 		"当前活动已挂完，下个还没开始": {
 			modes: allModes,
@@ -193,7 +193,7 @@ func TestPlanningExplainsSkippedPriorityGame(t *testing.T) {
 				rustCampaign(t, "finished", claimed),
 				rustCampaign(t, "upcoming", upcoming),
 			},
-			want: []string{"level=INFO", "还没开放", "campaign=upcoming"},
+			want: []string{"level=INFO", "scheduler.priority_game_skipped_not_open", "campaign=upcoming"},
 		},
 		"当前活动已挂完，上个已结束": {
 			modes: allModes,
@@ -201,7 +201,7 @@ func TestPlanningExplainsSkippedPriorityGame(t *testing.T) {
 				rustCampaign(t, "ended", openBetween(-2*time.Hour, -time.Hour)),
 				rustCampaign(t, "finished", claimed),
 			},
-			want: []string{"level=INFO", "已挂完"},
+			want: []string{"level=INFO", "scheduler.priority_game_skipped_nothing_left"},
 		},
 		"有一个活动能挂": {
 			modes:     allModes,
@@ -241,7 +241,7 @@ func TestPlanningOmitsMissingLinkURL(t *testing.T) {
 		settings: config.Settings{PriorityMode: config.PriorityOnly, Priority: []string{"Rust"}},
 	}), rustCampaign(t, "kickoff", unlinked, withoutLinkURL))
 
-	assertLogCount(t, logs, 1, skippedGameMessage, "关联游戏账号")
+	assertLogCount(t, logs, 1, skippedGameMessage, "scheduler.priority_game_skipped_unlinked")
 	assertLogCount(t, logs, 0, "link_url")
 }
 
@@ -256,7 +256,7 @@ func TestPlanningExplainsOnlyPriorityGames(t *testing.T) {
 
 	assertLogCount(t, logs, 2, skippedGameMessage)
 	assertLogCount(t, logs, 1, skippedGameMessage, "game=Rust", "campaign=kickoff")
-	assertLogCount(t, logs, 1, skippedGameMessage, `game="Dota 2"`, "没有查到可挂的活动")
+	assertLogCount(t, logs, 1, skippedGameMessage, `game="Dota 2"`, "scheduler.priority_game_skipped_no_campaign")
 }
 
 func TestSkippedPriorityGameIsExplainedAgainOnlyAfterChange(t *testing.T) {
@@ -289,10 +289,10 @@ func TestSkippedPriorityGameIsExplainedAgainOnlyAfterChange(t *testing.T) {
 	refresh([]string{"link_url=https://example.com/kickoff"}, rustCampaign(t, "kickoff", unlinked))
 	refresh([]string{"link_url=https://example.com/second"}, rustCampaign(t, "second", unlinked))
 
-	refresh([]string{"已挂完"}, rustCampaign(t, "kickoff", claimed), rustCampaign(t, "second", claimed))
+	refresh([]string{"scheduler.priority_game_skipped_nothing_left"}, rustCampaign(t, "kickoff", claimed), rustCampaign(t, "second", claimed))
 	refresh(nil, rustCampaign(t, "second", claimed))
 
 	scheduler = newTestScheduler(t, options)
-	refresh([]string{"已挂完"}, rustCampaign(t, "second", claimed))
+	refresh([]string{"scheduler.priority_game_skipped_nothing_left"}, rustCampaign(t, "second", claimed))
 	refresh(nil, rustCampaign(t, "second", claimed))
 }

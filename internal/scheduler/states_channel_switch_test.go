@@ -79,7 +79,7 @@ func TestHandleChannelSwitchLogsNoWatchableAndGoesIdle(t *testing.T) {
 	if got := scheduler.WatchingChannelID(); got != 0 {
 		t.Fatalf("无可观看频道时不应有 watching channel: %d", got)
 	}
-	if !logBuf.contains("当前没有可观看的频道") {
+	if !logBuf.contains("scheduler.no_watchable_channel") {
 		t.Fatal("应输出无可观看频道的诊断日志")
 	}
 }
@@ -169,7 +169,7 @@ func TestStopWatchingKeepsNewlySwitchedChannel(t *testing.T) {
 	var logs logBuffer
 	scheduler := newTestScheduler(t, testSchedulerOptions{logger: logs.logger()})
 	scheduler.stopWatching(0)
-	if logs.contains("停止观看频道") {
+	if logs.contains("scheduler.watching_stopped") {
 		t.Fatal("没有在看时不应提示停止观看")
 	}
 	scheduler.watch(10)

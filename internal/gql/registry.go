@@ -1,6 +1,6 @@
 package gql
 
-import "fmt"
+import "twitchdropsminergo/internal/i18n"
 
 type OperationKey string
 
@@ -184,7 +184,7 @@ func Lookup(key OperationKey) (Operation, bool) {
 func MustLookup(key OperationKey) Operation {
 	operation, ok := Lookup(key)
 	if !ok {
-		panic(fmt.Sprintf("未知 GQL 操作: %s", key))
+		panic(i18n.T("gql.unknown_operation", "operation", key))
 	}
 
 	return operation

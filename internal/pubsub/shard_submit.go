@@ -1,8 +1,9 @@
 package pubsub
 
 import (
-	"fmt"
 	"strings"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 func (s *shard) markUnsubmitted(keys []string) {
@@ -31,7 +32,7 @@ func (s *shard) markPending(nonce string, submission pendingSubmission) {
 func (s *shard) resolvePending(nonce string, responseErr string) error {
 	if nonce == "" {
 		if responseErr != "" {
-			return fmt.Errorf("PubSub RESPONSE 错误: %s", responseErr)
+			return i18n.Error("pubsub.response_error", "response", responseErr)
 		}
 		return nil
 	}
@@ -49,14 +50,13 @@ func (s *shard) resolvePending(nonce string, responseErr string) error {
 
 	if responseErr != "" {
 		if isAuthResponseError(responseErr) {
-			action := pending.action
-			if action == "" {
-				action = "请求"
-			}
 			s.manager.auth.RequestRevalidation()
-			return fmt.Errorf("PubSub %s %w: %s", action, errAuthRejected, responseErr)
+			if pending.action == "" {
+				return i18n.Error("pubsub.request_rejected", "error", errAuthRejected, "response", responseErr)
+			}
+			return i18n.Error("pubsub.action_rejected", "action", pending.action, "error", errAuthRejected, "response", responseErr)
 		}
-		s.manager.logger.Warn("PubSub 订阅被拒绝，丢弃相关 topic 并保持连接",
+		s.manager.logger.Warn("pubsub.subscription_rejected",
 			"shard", s.index, "action", pending.action, "error", responseErr, "topics", pending.topics)
 		if pending.action == "LISTEN" {
 			s.removeTopics(pending.topics)

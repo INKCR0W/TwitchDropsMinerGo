@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"time"
+
+	"twitchdropsminergo/internal/i18n"
 )
 
 const missingWarningInterval = 20 * time.Minute
@@ -15,7 +18,7 @@ var listIndexPattern = regexp.MustCompile(`\.\d+`)
 // resolveResponses 把未解决的响应错误转成各条目自己的错误
 func (c *Client) resolveResponses(responses []Response, retries int) []BatchResult {
 	if index := slices.IndexFunc(responses, isPersistedQueryExpired); index >= 0 {
-		c.logger.Error("GQL persisted query hash 已失效，需要更新 internal/gql/registry.go",
+		c.logger.Error("gql.persisted_query_expired",
 			"operation", operationName(responses[index]))
 	}
 
@@ -64,19 +67,19 @@ func (c *Client) warnMissing(err *RequestError) {
 		}
 	}
 	if len(due) > 0 {
-		c.logger.Warn("GQL 响应中有部分内容没查到", "operation", err.Operation, "places", due, "error", err)
+		c.logger.Warn("gql.response_incomplete", "operation", err.Operation, "places", due, "error", err)
 	}
 }
 
 func validateBatchResponses(operations []Operation, responses []Response) error {
 	if len(responses) != len(operations) {
-		return fmt.Errorf("GQL batch 响应数量不匹配: 请求 %d 个，响应 %d 个", len(operations), len(responses))
+		return i18n.Error("gql.batch_count_mismatch", "requested", len(operations), "received", len(responses))
 	}
 	for index := range responses {
 		got := operationName(responses[index])
 		want := operations[index].OperationName
 		if got != "" && want != "" && got != want {
-			return fmt.Errorf("GQL batch operationName 不匹配: index=%d want=%q got=%q", index, want, got)
+			return i18n.Error("gql.batch_operation_mismatch", "index", index, "want", strconv.Quote(want), "got", strconv.Quote(got))
 		}
 	}
 
@@ -99,7 +102,7 @@ func operationName(response Response) string {
 
 func (r *Response) decode(body []byte) error {
 	if err := json.Unmarshal(body, r); err != nil {
-		return fmt.Errorf("解析 GQL 响应失败: %w", err)
+		return i18n.Error("gql.decode_response_failed", "error", err)
 	}
 
 	return nil

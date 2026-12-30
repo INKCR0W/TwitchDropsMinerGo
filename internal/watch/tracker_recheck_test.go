@@ -276,7 +276,7 @@ func TestFailedRecheckIsNotRetriedOnceObsolete(t *testing.T) {
 					if queries := live.singleQueries.Load(); queries != 1 {
 						t.Fatalf("不应再重试，实际共查询 %d 次", queries)
 					}
-					if failures := strings.Count(logs.String(), "将继续重试"); failures != stage.failures {
+					if failures := strings.Count(logs.String(), "watch.online_check_failed"); failures != stage.failures {
 						t.Fatalf("不再需要的复核不应报告失败，实际日志: %s", logs.String())
 					}
 				})

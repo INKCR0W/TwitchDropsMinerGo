@@ -3,7 +3,6 @@ package httpclient
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"twitchdropsminergo/internal/config"
+	"twitchdropsminergo/internal/i18n"
 )
 
 const DefaultMaxAttempts = 5
@@ -148,7 +148,7 @@ func (c *Client) Close() error {
 
 func (c *Client) Do(ctx context.Context, request Request) (Response, error) {
 	if c == nil {
-		return Response{}, fmt.Errorf("HTTP 客户端未初始化")
+		return Response{}, i18n.Error("httpclient.client_not_initialized")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -184,7 +184,7 @@ func (c *Client) Do(ctx context.Context, request Request) (Response, error) {
 
 		httpRequest, err := http.NewRequestWithContext(ctx, method, request.URL, bytes.NewReader(request.Body))
 		if err != nil {
-			return Response{}, fmt.Errorf("创建请求失败: %w", err)
+			return Response{}, i18n.Error("httpclient.create_request_failed", "error", err)
 		}
 		httpRequest.Header = headers.Clone()
 
@@ -197,13 +197,13 @@ func (c *Client) Do(ctx context.Context, request Request) (Response, error) {
 			return Response{}, ctxErr
 		}
 		if isCertificateError(err) {
-			return Response{}, fmt.Errorf("请求失败: %w", err)
+			return Response{}, i18n.Error("httpclient.request_failed", "error", err)
 		}
 		if attempt >= maxAttempts {
 			if err == nil {
-				err = fmt.Errorf("状态码 %d", response.StatusCode)
+				err = i18n.Error("httpclient.unexpected_status", "status", response.StatusCode)
 			}
-			return Response{}, fmt.Errorf("HTTP 请求达到最大重试次数 %d: %w", maxAttempts, err)
+			return Response{}, i18n.Error("httpclient.max_attempts_reached", "max_attempts", maxAttempts, "error", err)
 		}
 
 		delay := backoff.Next()
