@@ -1,75 +1,79 @@
 # TwitchDropsMinerGo
 
-简体中文 | [English](README.en.md)
+English | [简体中文](README.zh-CN.md)
 
-Twitch Drops 自动挂机，支持活动筛选、自动切台和领取。
+Mines Twitch Drops automatically, with campaign filtering, channel switching and claiming.
 
-## 快速开始
+## Quick start
 
-下载并解压[发布包](https://github.com/INKCR0W/TwitchDropsMinerGo/releases)，运行：
+Download and extract a [release](https://github.com/INKCR0W/TwitchDropsMinerGo/releases), then run:
 
 ```sh
 ./miner-server
 ```
 
-Windows 运行 `miner-server.exe`。源码运行使用 `go run ./cmd/miner-server`，需要 Go 1.26+。
+On Windows, run `miner-server.exe`. To run from source, use `go run ./cmd/miner-server`, which requires Go 1.26+.
 
-首次在终端启动，按提示用日常浏览器打开登录链接，再将登录后的完整地址粘贴回终端。输入不会回显，登录成功后自动保存。
+The first time you start it in a terminal, follow the prompts: open the login link in your everyday browser, then paste the full address you land on after logging in back into the terminal. Your input is not displayed, and the login is saved automatically.
 
-换账号或登录失效时先停止服务，运行 `./miner-server -login`，再重新启动。
+To switch accounts or renew an expired login, stop the service, run `./miner-server -login`, then start it again.
 
-## Docker 部署
+## Docker
 
 ```sh
 mkdir tdm && cd tdm
 curl -fLO https://raw.githubusercontent.com/INKCR0W/TwitchDropsMinerGo/main/deploy/compose.yaml
-docker compose run --rm -it miner -login
+docker compose run --rm -it -e LANG=en miner -login
 docker compose up -d
 docker compose logs -f miner
 ```
 
-登录链接可在自己的电脑或手机上打开。换账号或登录失效时先执行 `docker compose stop miner`，再重复登录和启动命令。
+The container has no system language, so it uses Chinese by default. `-e LANG=en` above only affects the login. To make the service use English too, set `language` to `en` in `runtime/settings.json`, which the login command creates, before running `docker compose up -d`. If the service is already running, run `docker compose restart miner` after the change.
 
-Linux 上容器默认以 root 运行，`runtime/` 里的配置和日志要用 `sudo` 查看、编辑。想用普通用户编辑：
+Log times use the `TZ` value in `compose.yaml`, `Asia/Shanghai` by default. Change it to your own time zone before starting the service.
 
-1. 停止容器，在 `compose.yaml` 所在目录执行 `mkdir -p runtime && sudo chown -R "$(id -u):$(id -g)" runtime`
-2. 取消 `compose.yaml` 里 `user` 一行的注释，换成 `id -u` 和 `id -g` 输出的数字
-3. 用 `docker compose up -d` 启动；改过 `compose.yaml` 后用 `start` 或 `restart` 启动不会生效
+You can open the login link on your own computer or phone. To switch accounts or renew an expired login, run `docker compose stop miner` first, then repeat the login and start commands.
 
-镜像默认使用正式版 `latest`，main 最新构建使用 `edge`。更新：`docker compose pull && docker compose up -d`。容器默认不自动重启。
+On Linux the container runs as root by default, so you need `sudo` to view or edit the settings and logs in `runtime/`. To edit them as a regular user:
 
-## 配置
+1. Stop the container, then run `mkdir -p runtime && sudo chown -R "$(id -u):$(id -g)" runtime` in the directory that contains `compose.yaml`
+2. Uncomment the `user` line in `compose.yaml` and replace the numbers with the output of `id -u` and `id -g`
+3. Start it with `docker compose up -d`; `start` and `restart` do not apply changes made to `compose.yaml`
 
-配置文件 `runtime/settings.json` 自动生成，修改后重启生效，Docker 用 `docker compose restart miner`；格式写错时程序会指出位置并退出，不改动该文件。默认只挂 `priority` 中的游戏，**需要先填入游戏名**，或修改 `priority_mode`。
+The default image tag is the stable release, `latest`. Use `edge` for the latest build of main. To update: `docker compose pull && docker compose up -d`. The container does not restart automatically by default.
 
-大多数活动还需要先在 Twitch 的[掉宝活动页](https://www.twitch.tv/drops/campaigns)关联对应的游戏账号。`priority` 中的游戏没有可挂的活动时，日志会说明原因。
+## Configuration
 
-| 字段 | 说明 |
+The settings file `runtime/settings.json` is created automatically. Changes take effect after a restart; with Docker, use `docker compose restart miner`. If the file is malformed, the program reports where the problem is and exits without changing the file. By default only games in `priority` are mined, so **add your game names first**, or change `priority_mode`.
+
+Most campaigns also require you to link your game account on Twitch's [Drops campaigns page](https://www.twitch.tv/drops/campaigns) first. When a game in `priority` has nothing to mine, the log explains why.
+
+| Field | Description |
 |---|---|
-| `language` | 终端提示和日志的语言：`zh-CN`、`en` 或 `auto`，默认 `auto`，跟随系统：中文系统和检测不到语言时（如 Docker 容器）用中文，其他用英文 |
-| `priority` | 优先游戏名，按列表排序 |
-| `exclude` | 排除的游戏 |
-| `priority_mode` | 挂哪些游戏、按什么顺序，见下方 |
-| `enable_badges_emotes` | 是否参与徽章、表情活动，默认 `false` |
-| `watch_stall_minutes` | 连续多少分钟没有进度就换频道，默认 `10`，`0` 表示关闭 |
-| `proxy` | 代理地址，如 `http://127.0.0.1:7890` |
+| `language` | Language of terminal prompts and logs: `en`, `zh-CN` or `auto`. The default, `auto`, follows the system: Chinese on Chinese systems and when no system language is detected, as in Docker containers; English otherwise |
+| `priority` | Names of priority games, in order |
+| `exclude` | Games to exclude |
+| `priority_mode` | Which games to mine and in what order, see below |
+| `enable_badges_emotes` | Whether to take part in badge and emote campaigns, `false` by default |
+| `watch_stall_minutes` | Switch channels after this many minutes without progress, `10` by default, `0` to turn off |
+| `proxy` | Proxy address, such as `http://127.0.0.1:7890` |
 
-`priority_mode` 的取值，后三种也会挂优先列表以外的游戏，优先列表在前：
+Values of `priority_mode`. The last three also mine games outside the priority list, after the ones on it:
 
-- `priority_only`：只挂优先列表
-- `ending_soonest`：先结束的优先
-- `low_availability_first`：时间最紧的优先（剩余时间 ÷ 还需观看时长，越小越先）
-- `smart_balance`：优先列表内部也按时间紧张程度排，时间充裕时让快来不及的其他游戏插队
+- `priority_only`: only mine the priority list
+- `ending_soonest`: campaigns that end soonest first
+- `low_availability_first`: tightest schedule first (time remaining ÷ watch time still needed, smallest first)
+- `smart_balance`: also orders the priority list by how tight the schedule is, and when there is time to spare, lets other games that are about to run out of time go first
 
-运行数据保存在 `runtime/`，Docker 中挂载到 `/data`。可用 `-runtime-dir` 更换目录。登录回调地址和 `state/cookies.json` 含凭据，请勿公开。
+Runtime data is stored in `runtime/`, mounted at `/data` in Docker. Use `-runtime-dir` to choose another directory. The login callback address and `state/cookies.json` contain credentials, so do not share them.
 
-## 致谢与许可证
+## Credits and license
 
-核心协议和调度逻辑参考 [DevilXD/TwitchDropsMiner](https://github.com/DevilXD/TwitchDropsMiner)。本项目使用 [MIT 许可证](LICENSE)。
+The core protocol and scheduling logic are based on [DevilXD/TwitchDropsMiner](https://github.com/DevilXD/TwitchDropsMiner). This project is released under the [MIT License](LICENSE).
 
-## 赞助
+## Sponsor
 
-TRON（TRX / TRC-20）：
+TRON (TRX / TRC-20):
 
 ```text
 TRyXHMLAmXUK6KQbxhTzr2wFtfc1nkCrow
