@@ -13,161 +13,28 @@ on:
 permissions:
   contents: read
 
+# 推送会发布产物，中途取消可能留下不完整的发布，只取消 PR 的旧构建
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   GO_VERSION: "1.26"
 
 jobs:
-  prepare:
-    name: Prepare Release Metadata
-    runs-on: ubuntu-24.04
-    outputs:
-      artifact_prefix: ${{ steps.meta.outputs.artifact_prefix }}
-    steps:
-      - name: Build release metadata
-        id: meta
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          event_name="${{ github.event_name }}"
-          release_kind="prerelease"
-          release_tag="pre-release"
-          release_title="Pre-release"
-          release_target="${GITHUB_SHA}"
-          source_ref="${GITHUB_REF}"
-          source_name="${GITHUB_REF_NAME}"
-          asset_channel="main"
-
-          if [[ "$event_name" == "pull_request" ]]; then
-            asset_channel="pr-${{ github.event.pull_request.number }}"
-            source_ref="refs/pull/${{ github.event.pull_request.number }}/merge"
-            source_name="PR #${{ github.event.pull_request.number }}"
-          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            asset_channel="${GITHUB_REF_NAME}"
-            release_kind="release"
-            release_tag="${GITHUB_REF_NAME}"
-            release_title="${GITHUB_REF_NAME}"
-            release_target="${GITHUB_REF_NAME}"
-            source_name="${GITHUB_REF_NAME}"
-          fi
-
-          artifact_prefix="twitchdropsminergo-${asset_channel}"
-          mkdir -p dist/meta
-          metadata_path="dist/meta/release-metadata.env"
-
-          {
-            printf 'ARTIFACT_PREFIX=%s\n' "$artifact_prefix"
-            printf 'ASSET_CHANNEL=%s\n' "$asset_channel"
-            printf 'EVENT_NAME=%s\n' "$event_name"
-            printf 'RELEASE_KIND=%s\n' "$release_kind"
-            printf 'RELEASE_TAG=%s\n' "$release_tag"
-            printf 'RELEASE_TARGET=%s\n' "$release_target"
-            printf 'RELEASE_TITLE=%s\n' "$release_title"
-            printf 'SOURCE_NAME=%s\n' "$source_name"
-            printf 'SOURCE_REF=%s\n' "$source_ref"
-            printf 'SOURCE_SHA=%s\n' "${GITHUB_SHA}"
-          } > "$metadata_path"
-
-          echo "artifact_prefix=$artifact_prefix" >> "$GITHUB_OUTPUT"
-
-      - name: Upload release metadata
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-metadata
-          path: dist/meta/release-metadata.env
-          if-no-files-found: error
-
   verify:
-    name: Verify (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - ubuntu-24.04
-          - windows-latest
-          - macos-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-
-      - name: Setup Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          check-latest: true
-          cache: true
-
-      - name: Download dependencies
-        run: go mod download
-
-      - name: Install golangci-lint from source
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
-
-      - name: GolangCI-Lint
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          "$(go env GOPATH)/bin/golangci-lint" run
-
-      - name: Go vet
-        run: go vet ./...
-
-      - name: Go test
-        run: go test ./...
-
-      - name: Go test -race
-        if: runner.os == 'Linux'
-        run: go test -race ./...
-
-      - name: Go build
-        run: go build ./...
-
-  package:
-    name: Package (${{ matrix.goos }}/${{ matrix.goarch }})
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
-    needs:
-      - prepare
-      - verify
+    name: Verify (${{ matrix.suite }})
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - goos: windows
-            goarch: amd64
-            binary_name: miner-server.exe
-            archive_ext: zip
-          - goos: windows
-            goarch: arm64
-            binary_name: miner-server.exe
-            archive_ext: zip
-          - goos: linux
-            goarch: amd64
-            binary_name: miner-server
-            archive_ext: tar.gz
-          - goos: linux
-            goarch: arm64
-            binary_name: miner-server
-            archive_ext: tar.gz
-          - goos: darwin
-            goarch: amd64
-            binary_name: miner-server
-            archive_ext: tar.gz
-          - goos: darwin
-            goarch: arm64
-            binary_name: miner-server
-            archive_ext: tar.gz
+          - suite: linux
+            runner: ubuntu-24.04
+          - suite: linux-race
+            runner: ubuntu-24.04
+          - suite: windows
+            runner: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -177,45 +44,257 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           check-latest: true
-          cache: true
+          # 依赖文件不同，两个 Linux 任务的缓存才会分开
+          cache-dependency-path: ${{ matrix.suite == 'linux-race' && 'go.sum' || 'go.mod' }}
 
-      - name: Build binary
+      - name: Install golangci-lint from source
+        if: matrix.suite == 'linux'
+        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
+
+      - name: GolangCI-Lint
+        if: matrix.suite == 'linux'
+        run: '"$(go env GOPATH)/bin/golangci-lint" run'
+
+      - name: Go vet
+        if: matrix.suite != 'linux-race'
+        run: go vet ./...
+
+      - name: Go test
+        if: matrix.suite != 'linux-race'
+        run: go test ./...
+
+      - name: Go test -race
+        if: matrix.suite == 'linux-race'
+        run: go test -race ./...
+
+      - name: Go build
+        if: matrix.suite != 'linux-race'
+        run: go build ./...
+
+  # 打包和镜像与检查同时进行，检查通过后才发布
+  package:
+    name: Package (${{ matrix.goos }}/${{ matrix.goarch }})
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [windows, linux, darwin]
+        goarch: [amd64, arm64]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+          cache: false
+
+      - name: Build and pack
         shell: bash
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          ARCHIVE: twitchdropsminergo-${{ github.ref_name }}-${{ matrix.goos }}-${{ matrix.goarch }}
         run: |
-          set -euo pipefail
-
-          package_dir="dist/package/${{ matrix.goos }}-${{ matrix.goarch }}"
-          mkdir -p "$package_dir"
-
-          CGO_ENABLED=0 GOOS="${{ matrix.goos }}" GOARCH="${{ matrix.goarch }}" \
-            go build -trimpath -o "${package_dir}/${{ matrix.binary_name }}" ./cmd/miner-server
-
-      - name: Pack artifact
-        id: pack
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          archive_name="${{ needs.prepare.outputs.artifact_prefix }}-${{ matrix.goos }}-${{ matrix.goarch }}"
-          package_dir="dist/package/${{ matrix.goos }}-${{ matrix.goarch }}"
-          cp LICENSE README.md README.en.md "$package_dir/"
-
-          if [[ "${{ matrix.archive_ext }}" == "zip" ]]; then
-            (
-              cd "$package_dir"
-              zip -q -9 "../../${archive_name}.zip" "${{ matrix.binary_name }}" LICENSE README.md README.en.md
-            )
-            archive_path="dist/${archive_name}.zip"
-          else
-            tar -C "$package_dir" -czf "dist/${archive_name}.tar.gz" "${{ matrix.binary_name }}" LICENSE README.md README.en.md
-            archive_path="dist/${archive_name}.tar.gz"
+          binary=miner-server
+          if [[ "$GOOS" == windows ]]; then
+            binary=miner-server.exe
           fi
+          mkdir -p dist
+          go build -trimpath -o "dist/$binary" ./cmd/miner-server
+          cp LICENSE README.md README.zh-CN.md dist/
 
-          echo "archive_path=$archive_path" >> "$GITHUB_OUTPUT"
+          cd dist
+          if [[ "$GOOS" == windows ]]; then
+            zip -q -9 "../$ARCHIVE.zip" "$binary" LICENSE README.md README.zh-CN.md
+          else
+            tar -czf "../$ARCHIVE.tar.gz" "$binary" LICENSE README.md README.zh-CN.md
+          fi
 
       - name: Upload package artifact
         uses: actions/upload-artifact@v7
         with:
           name: release-package-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: ${{ steps.pack.outputs.archive_path }}
+          path: twitchdropsminergo-*
           if-no-files-found: error
+          compression-level: 0
+
+  image:
+    name: Build Docker Image
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          outputs: type=oci,dest=image.tar
+          provenance: false
+
+      - name: Upload image
+        uses: actions/upload-artifact@v7
+        with:
+          name: docker-image
+          path: image.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release:
+    name: Publish Release Assets
+    needs: [verify, package, image]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: release-package-*
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Publish artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.sha }}
+          SOURCE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mapfile -t assets < <(find release-artifacts -type f \( -name '*.zip' -o -name '*.tar.gz' \) | sort)
+          if [[ "${#assets[@]}" -eq 0 ]]; then
+            echo "未找到可发布的归档产物" >&2
+            exit 1
+          fi
+
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            if gh release view "$GITHUB_REF_NAME" -R "$REPOSITORY" >/dev/null 2>&1; then
+              gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber -R "$REPOSITORY"
+            else
+              gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
+                --title "$GITHUB_REF_NAME" \
+                --verify-tag \
+                --generate-notes \
+                -R "$REPOSITORY"
+            fi
+            exit 0
+          fi
+
+          if [[ "${#assets[@]}" != 6 ]]; then
+            echo "开发预发布必须包含全部 6 个平台归档" >&2
+            exit 1
+          fi
+          for target in windows-amd64.zip windows-arm64.zip linux-amd64.tar.gz linux-arm64.tar.gz darwin-amd64.tar.gz darwin-arm64.tar.gz; do
+            matches=0
+            for asset in "${assets[@]}"; do
+              if [[ "${asset##*/}" == "twitchdropsminergo-main-$target" ]]; then
+                matches=$((matches + 1))
+              fi
+            done
+            if [[ "$matches" != 1 ]]; then
+              echo "开发预发布缺少或重复归档: $target" >&2
+              exit 1
+            fi
+          done
+
+          for asset in "${assets[@]}"; do
+            if [[ ! -s "$asset" || -L "$asset" ]]; then
+              echo "归档产物缺失、为空或是符号链接: $asset" >&2
+              exit 1
+            fi
+            case "$asset" in
+              *.zip) unzip -tq "$asset" >/dev/null ;;
+              *.tar.gz) tar -tzf "$asset" >/dev/null ;;
+            esac
+          done
+
+          notes_file="$(mktemp)"
+          api_error_file="$(mktemp)"
+          trap 'rm -f "$notes_file" "$api_error_file"' EXIT
+          printf 'main 分支开发预发布\n\n提交：%s\n构建：%s\n\n此预发布在每次 main 构建成功后重建，下载地址保持不变。\n' \
+            "$SOURCE_SHA" "$SOURCE_RUN_URL" > "$notes_file"
+
+          resource_exists() {
+            local response
+            if response="$(gh api --include --silent "$1" 2>"$api_error_file")"; then
+              return 0
+            fi
+            if [[ "${response%%$'\n'*}" == *" 404 "* ]]; then
+              return 1
+            fi
+            cat "$api_error_file" >&2
+            return 2
+          }
+
+          release_exists=false
+          if resource_exists "repos/$REPOSITORY/releases/tags/pre-release"; then
+            if [[ "$(gh api "repos/$REPOSITORY/releases/tags/pre-release" --jq .prerelease)" != true ]]; then
+              echo "拒绝删除标记为正式版的 pre-release" >&2
+              exit 1
+            fi
+            release_exists=true
+          else
+            status=$?
+            if [[ "$status" != 1 ]]; then exit "$status"; fi
+          fi
+
+          if resource_exists "repos/$REPOSITORY/git/ref/tags/pre-release"; then
+            gh api --method PATCH "repos/$REPOSITORY/git/refs/tags/pre-release" \
+              -f "sha=$SOURCE_SHA" -F force=true --silent
+          else
+            status=$?
+            if [[ "$status" != 1 ]]; then exit "$status"; fi
+            gh api --method POST "repos/$REPOSITORY/git/refs" \
+              -f ref=refs/tags/pre-release -f "sha=$SOURCE_SHA" --silent
+          fi
+
+          if [[ "$release_exists" == true ]]; then
+            gh release delete pre-release --yes -R "$REPOSITORY"
+          fi
+          gh release create pre-release "${assets[@]}" \
+            --title "Pre-release" \
+            --verify-tag \
+            --prerelease \
+            --notes-file "$notes_file" \
+            -R "$REPOSITORY"
+
+  docker:
+    name: Publish Docker Images
+    needs: [verify, package, image]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download image
+        uses: actions/download-artifact@v8
+        with:
+          name: docker-image
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push image
+        shell: bash
+        run: |
+          tags=(edge)
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tags=(latest "$GITHUB_REF_NAME")
+          fi
+          for tag in "${tags[@]}"; do
+            skopeo copy --all --preserve-digests oci-archive:image.tar "docker://inkcrow/twitchdropsminergo:$tag"
+          done
